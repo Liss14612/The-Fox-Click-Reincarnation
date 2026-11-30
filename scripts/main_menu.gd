@@ -7,11 +7,13 @@ const RED_SOFT := Color("#ff5266")
 const GREEN := Color("#00ff44")
 
 const MAIN_SCENE := "res://scenes/main.tscn"
+const INTRO_SCENE := "res://scenes/intro.tscn"
 const CRT_SHADER := "res://shaders/fox_crt.gdshader"
 const TITLE_TEXT := "THE FOX CLICK\nREINCARNATION"
 const GLITCH_GLYPHS := "#%&@01▓░▒/\\"
 const SEAL_SCALE := 1.35
 
+@onready var bg: MenuBackground = %MenuBackground
 @onready var visual: Control = %Visual
 @onready var fox: MenuFox = %MenuFox
 @onready var seal_holder: Control = %SealHolder
@@ -59,7 +61,8 @@ func _ready() -> void:
 	flash.color = Color(0.0, 0.0, 0.0, 1.0)
 	flash.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	flash.visible = false
-	visual.visible = false
+	visual.visible = true
+	_sync_bg_layout()
 
 	_has_save = FileAccess.file_exists(GameData.SAVE_PATH)
 	_apply_mono_theme()
@@ -68,6 +71,8 @@ func _ready() -> void:
 	_style_panels()
 	_build_seal()
 	_setup_crt()
+	if bg != null:
+		bg.setup(GameState.last_phase if _has_save else 1, GameState.reinc if _has_save else 0)
 
 	for p: Control in [shade, settings_panel, archive_panel, confirm_panel, info_panel]:
 		p.visible = false
@@ -135,9 +140,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # ---------------------------------------------------------------- СТИЛИ
 
-func _box(bg: Color, border: Color, bw: int, shadow: int = 0) -> StyleBoxFlat:
+func _box(bg_col: Color, border: Color, bw: int, shadow: int = 0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = bg
+	s.bg_color = bg_col
 	s.set_border_width_all(bw)
 	s.border_color = border
 	s.shadow_color = Color(1.0, 0.0, 0.2, 0.3)
@@ -234,6 +239,8 @@ func _apply_noise_mode() -> void:
 		_crt_mat.set_shader_parameter("scanline_alpha", 0.0 if calm else 0.04)
 		_crt_mat.set_shader_parameter("tear_strength", 0.0)
 	crt_overlay.visible = _crt_mat != null
+	if bg != null:
+		bg.set_calm(calm)
 	_restore_title()
 
 # ---------------------------------------------------------------- ПРАВАЯ ЧАСТЬ: ПЕЧАТЬ + ЛИС
@@ -261,7 +268,36 @@ func _layout_visual() -> void:
 	seal_holder.position = s * Vector2(0.30, 0.55) - Vector2(108.0, 108.0)
 	fox.position = s * Vector2(0.70, 0.52) - fox.custom_minimum_size * 0.5
 	fox.size = fox.custom_minimum_size
+	_sync_bg_layout()
+	_queue_bg_sync()
 
+func _sync_bg_layout() -> void:
+	if _seal == null:
+		return
+	var xf := visual.get_global_transform()
+	var sc: Vector2 = xf.get_scale()
+	var s := visual.size
+	# Левая колонка: объединение кнопок + верх тега (заголовок и реплика лежат внутри).
+	var ui := Rect2()
+	var first := true
+	for c: Control in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn]:
+		var r := c.get_global_rect()
+		ui = r if first else ui.merge(r)
+		first = false
+	ui = ui.expand(tag_lbl.get_global_rect().position)
+	bg.set_layout(
+		xf * (s * Vector2(0.30, 0.55)),
+		_seal.size.x * SEAL_SCALE * 0.5 * sc.x,
+		xf * (s * Vector2(0.70, 0.52)),
+		fox.size * 0.5 * sc,
+		ui
+	)
+
+func _queue_bg_sync() -> void:
+	# Контейнеры раскладывают кнопки с задержкой в кадр: досинхронизируем после него.
+	await get_tree().process_frame
+	if is_inside_tree():
+		_sync_bg_layout()
 # ---------------------------------------------------------------- НАЗВАНИЕ / ЛОГ ЛИСА
 
 func _title_glitch_loop() -> void:
@@ -468,11 +504,14 @@ func _enter_game() -> void:
 	fade.color = Color(0.0, 0.0, 0.0, 1.0)
 	fade.visible = true
 	fade.modulate.a = 0.0
+	var next_scene: String = MAIN_SCENE
+	if not _has_save and ResourceLoader.exists(INTRO_SCENE):
+		next_scene = INTRO_SCENE
 
 	var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(fade, "modulate:a", 1.0, 0.65)
 	tw.tween_interval(0.12)
 	tw.tween_callback(func() -> void:
 		position = Vector2.ZERO
-		get_tree().change_scene_to_file(MAIN_SCENE)
+		get_tree().change_scene_to_file(next_scene)
 )

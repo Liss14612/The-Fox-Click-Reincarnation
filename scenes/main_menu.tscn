@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://711jpurc10jv" path="res://scripts/main_menu.gd" id="1_menu"]
 [ext_resource type="Script" uid="uid://x38cfw6q1giq" path="res://scripts/menu_fox.gd" id="2_fox"]
+[ext_resource type="Script" uid="uid://rg4ifh1erpkw" path="res://scripts/menu_background.gd" id="2_wu84c"]
 [ext_resource type="Script" uid="uid://uoflalk4xkgk" path="res://scripts/settings_panel.gd" id="3_set"]
 
 [node name="MainMenu" type="Control" unique_id=218032341]
@@ -22,6 +23,16 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 color = Color(0.0196078, 0, 0, 1)
+
+[node name="MenuBackground" type="Control" parent="Bg" unique_id=1318510958]
+unique_name_in_owner = true
+anchors_preset = 0
+offset_left = 540.0
+offset_top = 300.0
+offset_right = 580.0
+offset_bottom = 340.0
+script = ExtResource("2_wu84c")
+metadata/_custom_type_script = "uid://rg4ifh1erpkw"
 
 [node name="Visual" type="Control" parent="." unique_id=1355667266]
 unique_name_in_owner = true
@@ -51,17 +62,17 @@ script = ExtResource("2_fox")
 layout_mode = 1
 anchors_preset = 9
 anchor_bottom = 1.0
-offset_left = 70.0
-offset_top = 70.0
-offset_right = 490.0
-offset_bottom = -70.0
+offset_left = 50.0
+offset_top = 50.0
+offset_right = 470.0
+offset_bottom = -90.0
 grow_vertical = 2
 theme_override_constants/separation = 12
 
 [node name="TagLabel" type="Label" parent="Left" unique_id=1358140238]
 unique_name_in_owner = true
 layout_mode = 2
-text = "FOX OS // /SYS/146"
+text = "FoxOS."
 
 [node name="TitleLabel" type="Label" parent="Left" unique_id=1511669126]
 unique_name_in_owner = true
@@ -76,13 +87,14 @@ layout_mode = 2
 text = "> Fox OS: Я ждал тебя. Нажми."
 
 [node name="Spacer" type="Control" parent="Left" unique_id=1094791941]
+custom_minimum_size = Vector2(0, 380)
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_stretch_ratio = 1.1
 mouse_filter = 2
 
 [node name="Buttons" type="VBoxContainer" parent="Left" unique_id=2020394845]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 25
 
 [node name="ContinueButton" type="Button" parent="Left/Buttons" unique_id=12711160]
 unique_name_in_owner = true

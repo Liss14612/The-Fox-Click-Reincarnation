@@ -192,7 +192,7 @@ func _get_cols_metrics(w: float) -> Dictionary:
 
 
 func _get_icons_offset_y(h: float) -> float:
-	return maxf(230.0, h * 0.36)
+	return maxf(270.0, h * 0.41)
 
 
 func _place_rect(ctrl: Control, pos: Vector2, sz: Vector2) -> void:
@@ -239,7 +239,7 @@ func _layout() -> void:
 	if _studio_emblem != null:
 		var ew: float = clampf(w * 0.44, 340.0, 560.0)
 		var eh: float = 44.0
-		var epos := Vector2((w - ew) * 0.5, h * 0.5 + 146.0)
+		var epos := Vector2((w - ew) * 0.5, h * 0.5 + 165.0)
 		_place_rect(_studio_emblem, epos, Vector2(ew, eh))
 		if _studio_emblem.has_method("_sync_layout"):
 			_studio_emblem._base_pos = epos
@@ -250,7 +250,7 @@ func _layout() -> void:
 	_place_rect(warn_title, Vector2(w * 0.06, warn_top), Vector2(w * 0.88, 52.0))
 	_place_rect(warn_body, Vector2(w * 0.1, warn_top + 62.0), Vector2(w * 0.8, 84.0))
 
-	var text_y: float = icons_y + 194.0
+	var text_y: float = icons_y + 174.0
 	_place_rect(controls_txt, Vector2(left_x, text_y), Vector2(col_w, 64.0))
 	_place_rect(esc_txt, Vector2(right_x, text_y), Vector2(col_w, 64.0))
 
@@ -387,12 +387,13 @@ func _draw_icons() -> void:
 	var left_cx: float = float(m["left_x"]) + col_w * 0.5
 	var right_cx: float = float(m["right_x"]) + col_w * 0.5
 	var base_y: float = _get_icons_offset_y(h)
+	var key_y: float = base_y + 106.0
 
-	_mouse_icon(Vector2(left_cx - 72.0, base_y), true)
-	_mouse_icon(Vector2(left_cx + 12.0, base_y), false)
-	_key_icon(Rect2(left_cx - 120.0, base_y + 106.0, 240.0, 50.0), "Пробел", 20)
+	_mouse_icon(Vector2(left_cx - 82.0, base_y), true)
+	_mouse_icon(Vector2(left_cx + 22.0, base_y), false)
+	_key_icon(Rect2(left_cx - 120.0, key_y, 240.0, 50.0), "Пробел", 20)
 
-	_key_icon(Rect2(right_cx - 44.0, base_y + 106.0, 88.0, 50.0), "Esc", 20)
+	_key_icon(Rect2(right_cx - 44.0, key_y, 88.0, 50.0), "Esc", 20)
 
 
 func _input(event: InputEvent) -> void:

@@ -97,7 +97,7 @@ func _sync_layout() -> void:
 		return
 
 	var avail_w: float = maxf(maxf(size.x, custom_minimum_size.x), 140.0)
-	var avail_h: float = maxf(maxf(size.y, custom_minimum_size.y), 64.0)
+	
 	var image_width: float = avail_w * width_scale
 	var image_height: float = maxf(image_width * height_scale, 56.0)
 
