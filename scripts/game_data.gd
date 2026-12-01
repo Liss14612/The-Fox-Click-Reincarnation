@@ -20,7 +20,7 @@ const BUILDINGS: Array[Dictionary] = [
 	{ "name": "Терновый храм",       "short": "ХРАМ",       "base": 4.0e8,   "cps": 50000.0 },
 	{ "name": "Глитч-сервер",        "short": "СЕРВЕР",     "base": 6.2e9,   "cps": 300000.0 },
 	{ "name": "Пьедестал душ",       "short": "ПЬЕДЕСТАЛ",  "base": 9.0e10,  "cps": 1.8e6 },
-	{ "name": "Сеть мицелия",        "short": "МИЦЕЛИЙ",    "base": 1.2e12,  "cps": 1.2e7 },
+	{ "name": "Теневой узел",        "short": "УЗЕЛ",       "base": 1.2e12,  "cps": 1.2e7 },
 	{ "name": "Сингулярность",       "short": "СИНГУЛЯРН.", "base": 1.6e13,  "cps": 8.0e7 }
 ]
 
@@ -62,9 +62,6 @@ const OVERDRIVE_START := 100
 const OVERDRIVE_STEP := 25
 const OVERDRIVE_MULT := 2.5
 const ARCH_SYNERGY_PER_BLD := 0.015
-const INF_MULT: Array[float] = [1.0, 1.5, 2.5, 4.0, 6.0, 10.0]
-const MYC_COSTS: Array[float] = [5000.0, 4.0e5, 2.0e7, 1.0e9, 5.0e10]
-const PURIFY_FRAC := 0.5
 const SHARD_DIV := 1.5e6
 const SHARD_BONUS := 0.02
 const MIN_NEW_SHARDS := 5

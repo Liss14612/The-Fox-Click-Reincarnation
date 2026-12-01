@@ -18,7 +18,7 @@ const POOL: Dictionary = {
 var active: Array[String] = []
 
 func _ready() -> void:
-	GameState.infection_step.connect(func(_step: int) -> void: offer())
+	GameState.phase_changed.connect(func(_new_phase: int) -> void: offer())
 
 func offer() -> void:
 	var ids: Array[String] = []

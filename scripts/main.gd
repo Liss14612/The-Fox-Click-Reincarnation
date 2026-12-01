@@ -45,10 +45,6 @@ var sigil_lbl: Label
 var combo_lbl: Label
 var fx_lbl: Label
 var phase_bar: ProgressBar
-var myc_lbl: Label
-var myc_bar: ProgressBar
-var spore_btn: Button
-var purify_btn: Button
 var ach_btn: Button
 var menu_btn: Button
 var pause_overlay: ColorRect
@@ -137,14 +133,11 @@ func _ready() -> void:
 	save_timer.timeout.connect(GameState.save_game)
 	add_child(save_timer)
 
-	# --- Инициализация фазы и атмосферного фона ---
 	_last_phase = Economy.phase_of(GameState)
 	if bg_rect != null:
 		bg_rect.color = Economy.bg_color_for_phase(_last_phase)
 
-	# Первичная реплика Fox OS через печатную машинку
 	_type_voice("> Fox OS: Заработай. Возвысься. Стань мной.")
-
 	_refresh_ui()
 
 func _input(event: InputEvent) -> void:
@@ -163,7 +156,6 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
-	# --- Смена фазы: атмосфера + эволюция Лиса ---
 	var cur_ph: int = Economy.phase_of(GameState)
 	if cur_ph != _last_phase:
 		_on_phase_changed(_last_phase, cur_ph)
@@ -192,8 +184,7 @@ func _process(delta: float) -> void:
 	else:
 		ui_root.position = Vector2.ZERO
 
-	var inf: int = Economy.inf_eff(GameState)
-	var jitter_active: bool = inf >= 20 or Mutations.has_glitch("ui_jitter")
+	var jitter_active: bool = cur_ph >= 3 or Mutations.has_glitch("ui_jitter")
 	for r: Dictionary in shop_rows:
 		var btn: Button = r["btn"]
 		if btn.has_meta("dodging"):
@@ -206,8 +197,8 @@ func _process(delta: float) -> void:
 			btn.offset_left = 0.0
 			btn.offset_right = 0.0
 
-	coins_lbl.modulate.a = (0.76 + 0.24 * sin(now * 16.0)) if (inf >= 40 or Mutations.has_glitch("echo")) else 1.0
-	_tick_fake_button(delta, inf)
+	coins_lbl.modulate.a = (0.76 + 0.24 * sin(now * 16.0)) if (cur_ph >= 6 or Mutations.has_glitch("echo")) else 1.0
+	_tick_fake_button(delta, cur_ph)
 
 	if deal_overlay.visible:
 		deal_left -= delta
@@ -218,10 +209,9 @@ func _process(delta: float) -> void:
 
 	flash_red_val = maxf(0.0, flash_red_val - delta * 1.4)
 	if crt_mat:
-		var inf_f: float = float(inf) / 100.0
-		# Мягкие, не утомляющие глаза параметры шейдера
-		var aber: float = 0.0002 + inf_f * 0.001 + (0.001 if Mutations.has_glitch("chroma") else 0.0)
-		var tear: float = 0.005 if (inf >= 80 or Mutations.has_glitch("tear")) else 0.0
+		var ph_f: float = float(cur_ph) / float(GameData.PHASES.size())
+		var aber: float = 0.0002 + ph_f * 0.001 + (0.001 if Mutations.has_glitch("chroma") else 0.0)
+		var tear: float = 0.005 if (cur_ph >= 12 or Mutations.has_glitch("tear")) else 0.0
 		crt_mat.set_shader_parameter("aberration", aber)
 		crt_mat.set_shader_parameter("tear_strength", tear)
 		crt_mat.set_shader_parameter("bw_mode", 1.0 if float(GameState.fx.get("over", 0.0)) > 0.0 else 0.0)
@@ -233,17 +223,14 @@ func _on_phase_changed(old_ph: int, new_ph: int) -> void:
 	var old_tier: int = Economy.tier_of(old_ph) if old_ph > 0 else 1
 	var new_tier: int = Economy.tier_of(new_ph)
 
-	# Эволюция Лиса (метод идемпотентен)
 	if fox_pet != null:
 		fox_pet.evolve(new_tier)
 
-	# Плавная смена атмосферного фона через Tween
 	if bg_rect != null:
 		var bg_tw := create_tween()
 		bg_tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 		bg_tw.tween_property(bg_rect, "color", Economy.bg_color_for_phase(new_ph), 0.9)
 
-	# Статусная реплика через печатную машинку
 	var phase_name: String = String(GameData.PHASES[new_ph - 1]["name"]).to_upper()
 	if new_tier > old_tier:
 		_type_voice("> Fox OS: ФАЗА %d // %s. Тир Лиса повышен до %d. Метки переписаны." % [new_ph, phase_name, new_tier])
@@ -513,44 +500,6 @@ func _build_ui() -> void:
 	fx_lbl.add_theme_color_override("font_color", Color("#39ff88"))
 	center_vbox.add_child(fx_lbl)
 
-	# Блок мицелия
-	var myc_center := CenterContainer.new()
-	center_vbox.add_child(myc_center)
-
-	var myc_box := VBoxContainer.new()
-	myc_box.custom_minimum_size = Vector2(540, 0)
-	myc_center.add_child(myc_box)
-
-	myc_lbl = Label.new()
-	myc_lbl.add_theme_color_override("font_color", Color("#c0392b"))
-	myc_box.add_child(myc_lbl)
-
-	myc_bar = ProgressBar.new()
-	myc_bar.max_value = 100.0
-	myc_bar.show_percentage = false
-	myc_bar.custom_minimum_size = Vector2(0, 14)
-	_style_progress_bar(myc_bar)
-	myc_box.add_child(myc_bar)
-
-	var myc_btns := HBoxContainer.new()
-	myc_btns.add_theme_constant_override("separation", 8)
-	myc_box.add_child(myc_btns)
-
-	spore_btn = Button.new()
-	spore_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(spore_btn)
-	spore_btn.pressed.connect(func() -> void:
-		if GameState.buy_spore():
-			vfx.spawn_purchase_burst(get_global_mouse_position(), "СПОРЫ ВПРЫСНУТЫ! (+2 СПОРЫ)", true)
-	)
-	myc_btns.add_child(spore_btn)
-
-	purify_btn = Button.new()
-	purify_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(purify_btn)
-	purify_btn.pressed.connect(GameState.purify)
-	myc_btns.add_child(purify_btn)
-
 	# Отступ снизу под прогулки геометрического Лиса
 	var fox_spacer := Control.new()
 	fox_spacer.custom_minimum_size = Vector2(0, 74)
@@ -677,7 +626,6 @@ func _build_shader_and_vfx() -> void:
 	vfx = VfxLayer.new()
 	add_child(vfx)
 
-	# Слой бегающего геометрического Лиса (поверх интерфейса, ниже пост-шейдера)
 	var pet_layer := CanvasLayer.new()
 	pet_layer.layer = 7
 	add_child(pet_layer)
@@ -773,7 +721,7 @@ func _build_modals() -> void:
 	)
 	btns.add_child(no_btn)
 
-	# 3. Окно выбора Мутаций мицелия (1 из 3)
+	# 3. Окно выбора Мутаций (1 из 3)
 	mut_overlay = ColorRect.new()
 	mut_overlay.color = Color(0.0, 0.0, 0.0, 0.86)
 	mut_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -794,7 +742,7 @@ func _build_modals() -> void:
 	mut_box.add_child(mut_vb)
 
 	var mut_t := Label.new()
-	mut_t.text = "[МУТАЦИЯ МИЦЕЛИЯ] ВЫБЕРИ ШТАММ РАЗВИТИЯ (1 ИЗ 3)"
+	mut_t.text = "[МУТАЦИЯ СИСТЕМЫ] ВЫБЕРИ ШТАММ РАЗВИТИЯ (1 ИЗ 3)"
 	mut_t.add_theme_color_override("font_color", Color("#ff1e38"))
 	mut_vb.add_child(mut_t)
 
@@ -896,30 +844,15 @@ func _build_modals() -> void:
 		tb.pressed.connect(func() -> void: GameState.debug_set_phase(p_num))
 		tier_row.add_child(tb)
 
-	var myc_row := HBoxContainer.new()
-	dvb.add_child(myc_row)
-	for inf_v: int in [0, 20, 40, 60, 80, 100]:
-		var ib := Button.new()
-		ib.text = "Мицелий %d%%" % inf_v
-		ib.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_button(ib)
-		ib.pressed.connect(func() -> void:
-			GameState.infection = inf_v
-			GameState._check_infection_step()
-			GameState.state_changed.emit()
-		)
-		myc_row.add_child(ib)
-
 	var chaos_row := HBoxContainer.new()
 	dvb.add_child(chaos_row)
 
 	var add_money := Button.new()
-	add_money.text = "+100 млн + 50 спор"
+	add_money.text = "+100 млн"
 	add_money.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_button(add_money)
 	add_money.pressed.connect(func() -> void:
 		GameState.earn(BigNum.from_float(1.0e8))
-		GameState.spores += 50
 		GameState.state_changed.emit()
 	)
 	chaos_row.add_child(add_money)
@@ -1002,8 +935,8 @@ func _open_deal(deal: Dictionary) -> void:
 
 func _on_shop_btn_hover(btn: Button) -> void:
 	var is_eater: bool = float(GameState.fx.get("eater", 0.0)) > 0.0
-	var inf: int = Economy.inf_eff(GameState)
-	if (not is_eater and inf < 60 and not Mutations.has_glitch("dodge_shop")) or btn.has_meta("dodging"):
+	var cur_ph: int = Economy.phase_of(GameState)
+	if (not is_eater and cur_ph < 8 and not Mutations.has_glitch("dodge_shop")) or btn.has_meta("dodging"):
 		return
 	var dist: float = 34.0 if is_eater else 22.0
 	var dx: float = randf_range(-dist, dist)
@@ -1021,15 +954,15 @@ func _on_shop_btn_hover(btn: Button) -> void:
 	tw.parallel().tween_property(btn, "offset_bottom", 0.0, 0.18)
 	tw.tween_callback(func() -> void: btn.remove_meta("dodging"))
 
-func _tick_fake_button(delta: float, inf: int) -> void:
+func _tick_fake_button(delta: float, cur_ph: int) -> void:
 	if is_instance_valid(fake_row):
 		fake_timer -= delta
-		if fake_timer <= 0.0 or inf < 80:
+		if fake_timer <= 0.0 or cur_ph < 12:
 			fake_row.queue_free()
 			fake_row = null
 			fake_timer = randf_range(12.0, 20.0)
 		return
-	if inf >= 80:
+	if cur_ph >= 12:
 		fake_timer -= delta
 		if fake_timer <= 0.0:
 			fake_timer = 7.5
@@ -1046,32 +979,20 @@ func _tick_fake_button(delta: float, inf: int) -> void:
 				GameState.fake_clicks += 1
 				shake_time = 0.25
 
-				# РУЛЕТКА ЭФФЕКТОВ ГЛИТЧА КАК В COOKIE CLICKER
 				var roll: float = randf()
-				if roll < 0.40:
-					# 1. Буст дохода на время
+				if roll < 0.45:
 					Audio.play_sfx("success")
 					flash_red_val = 0.4
 					GameState.fx["buffer_overflow"] = 15.0
 					_type_voice("> Fox OS: Переполнение буфера. Доход ускорен.")
 					vfx.spawn_floating_text(get_global_mouse_position(), "БУФЕР ×7 (15с)!", Color("#39ff88"), 1.2)
-				elif roll < 0.70:
-					# 2. Награда спорами
-					Audio.play_sfx("success")
-					flash_red_val = 0.5
-					GameState.spores += 3
-					GameState.state_changed.emit()
-					_type_voice("> Fox OS: Спортивный инъектор внедрен. (+3 споры)")
-					vfx.spawn_floating_text(get_global_mouse_position(), "+3 СПОРЫ!", Color("#00e5ff"), 1.2)
-				elif roll < 0.90:
-					# 3. Лорный артефакт / Прогресс
+				elif roll < 0.85:
 					Audio.play_sfx("success")
 					flash_red_val = 0.6
 					GameState.earn(GameState.get_effective_cps().mul_float(30.0))
 					_type_voice("> Fox OS: Аномальный сектор расшифрован. Пакет данных принят.")
 					vfx.spawn_floating_text(get_global_mouse_position(), "ДАННЫЕ ЗАХВАЧЕНЫ!", Color("#d6ff3a"), 1.2)
 				else:
-					# 4. Штраф / Риск (негативный эффект)
 					Audio.play_sfx("error")
 					flash_red_val = 0.9
 					var penalty: BigNum = GameState.coins.mul_float(0.05)
@@ -1093,12 +1014,11 @@ func _tick_fake_button(delta: float, inf: int) -> void:
 func _refresh_ui() -> void:
 	var ph: int = Economy.phase_of(GameState)
 	var tier: int = Economy.tier_of(ph)
-	var inf: int = Economy.inf_eff(GameState)
 	var greed: bool = float(GameState.fx.get("greed", 0.0)) > 0.0
 	var bin_shop: bool = Mutations.has_glitch("binary_shop")
 
 	sigil_btn.tier = tier
-	sigil_btn.infection_pct = inf
+	sigil_btn.infection_pct = 0
 	sigil_lbl.text = SIGIL_TITLES[tier - 1]
 	phase_lbl.text = "ФАЗА %d/%d: %s" % [ph, GameData.PHASES.size(), GameData.PHASES[ph - 1]["name"].to_upper()]
 	ach_btn.text = "[ ДОСТИЖЕНИЯ: %d/%d ]" % [Achievements.unlocked.size(), Achievements.TOTAL]
@@ -1170,14 +1090,6 @@ func _refresh_ui() -> void:
 	for ub: Button in ups_box.get_children():
 		var c: BigNum = ub.get_meta("cost")
 		ub.disabled = lock_up or not GameState.coins.gte(c)
-
-	myc_lbl.text = "МИЦЕЛИЙ: %d%% (доход ×%.1f · штаммов %d/5)" % [inf, Economy.inf_mult(GameState), Mutations.active.size()]
-	myc_bar.value = inf
-	var next_myc: BigNum = Economy.myc_cost(GameState)
-	spore_btn.text = "МАКС" if inf >= 100 else "Споры (%s)" % ("ERR_0x00" if greed else next_myc.format_ru())
-	spore_btn.disabled = GameState.infection >= 100 or not GameState.coins.gte(next_myc)
-	purify_btn.text = "БЛОК" if float(GameState.fx.get("purLock", 0.0)) > 0.0 else "Очистить (-50%)"
-	purify_btn.disabled = GameState.infection <= 0 or float(GameState.fx.get("purLock", 0.0)) > 0.0
 
 # ---------------------------------------------------------------- ПАУЗА / ВЫХОД В МЕНЮ
 

@@ -155,7 +155,6 @@ func _on_canvas_draw() -> void:
 	var vp := canvas.get_viewport_rect().size
 	var ph: int = Economy.phase_of(GameState)
 	var tier: int = Economy.tier_of(ph)
-	var inf: float = float(Economy.inf_eff(GameState)) / 100.0
 
 	# 1. Динамический фон по тирам 1..4
 	if tier == 1:
@@ -187,38 +186,21 @@ func _on_canvas_draw() -> void:
 			var a := clampf(0.24 * (1.0 - rad / 480.0), 0.0, 0.24)
 			canvas.draw_arc(center, rad, 0.0, TAU, 64, Color(1.0, 0.12, 0.22, a), 2.0, true)
 
-	# 2. Нити мицелия от краёв экрана
-	if inf > 0.0:
-		var vines := int(ceil(inf * 14.0))
-		var vine_col := Color(1.0, 0.12, 0.22, 0.14 + inf * 0.25)
-		var pts := PackedVector2Array()
-		pts.resize(7)
-		for v in range(vines):
-			var from_left := (v % 2 == 0)
-			var cx := 0.0 if from_left else vp.x
-			var cy := fmod(float(v * 97), maxf(1.0, vp.y))
-			pts[0] = Vector2(cx, cy)
-			for s in range(6):
-				cx += (1.0 if from_left else -1.0) * (24.0 + sin(time_acc + v + s) * 9.0)
-				cy += cos(time_acc * 0.8 + v * 1.5 + s) * 18.0
-				pts[s + 1] = Vector2(cx, cy)
-			canvas.draw_polyline(pts, vine_col, 1.6, true)
-
-	# 3. Импульсы покупок
+	# 2. Импульсы покупок
 	for rb: Dictionary in ring_bursts:
 		var col: Color = rb["color"]
 		col.a = clampf(float(rb["alpha"]), 0.0, 1.0)
 		var sz: Vector2 = rb["size"]
 		canvas.draw_rect(Rect2(Vector2(rb["pos"]) - sz * 0.5, sz), col, false, 2.2)
 
-	# 4. Частицы
+	# 3. Частицы
 	for p: Dictionary in particles:
 		var col: Color = p["color"]
 		col.a = clampf(float(p["life"]) / float(p["max_life"]), 0.0, 1.0)
 		var sz := float(p["size"])
 		canvas.draw_rect(Rect2(Vector2(p["pos"]) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), col, true)
 
-	# 5. Всплывающий текст
+	# 4. Всплывающий текст
 	var font := ThemeDB.fallback_font
 	for ft: Dictionary in floating_texts:
 		var col: Color = ft["color"]

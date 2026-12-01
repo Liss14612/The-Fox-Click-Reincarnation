@@ -48,16 +48,6 @@ static func b_mult(s: Node, i: int) -> float:
 	var od: float = pow(GameData.OVERDRIVE_MULT, overdrive_stacks(s.b[i]))
 	return base_up * od
 
-static func inf_eff(s: Node) -> int:
-	return 100 if float(s.fx.get("myc", 0.0)) > 0.0 else s.infection
-
-static func inf_stage(s: Node) -> int:
-	return mini(5, int(floor(float(inf_eff(s)) / 20.0)))
-
-static func inf_mult(s: Node) -> float:
-	var myc_bonus: float = float(s.perks.get("mycBonus", 0.0))
-	return GameData.INF_MULT[inf_stage(s)] * (1.0 + myc_bonus * float(inf_eff(s)) / 100.0)
-
 static func shard_mult(s: Node) -> float:
 	var add: float = float(s.perks.get("shardBonusAdd", 0.0))
 	return 1.0 + (GameData.SHARD_BONUS + add) * float(s.shards + s.free_shards)
@@ -74,13 +64,12 @@ static func perk_mult(s: Node) -> float:
 		* (1.0 + float(s.perks.get("incAdd", 0.0))) \
 		* (1.0 + float(s.perks.get("perBld100", 0.0)) * float(tb) / 100.0) \
 		* (1.0 + float(s.perks.get("diversity", 0.0)) * float(types)) \
-		* (1.0 + float(s.perks.get("incPerInf", 0.0)) * float(inf_stage(s))) \
 		* (1.0 + float(s.perks.get("perReinc", 0.0)) * float(s.reinc))
 
 static func global_mult(s: Node) -> float:
 	var sync: float = GameData.SYNC_MULT if bool(s.cu.get("sync", false)) else 1.0
 	var mut_bld: float = Mutations.building_mult() if Engine.has_singleton("Mutations") or s.get_node_or_null("/root/Mutations") else 1.0
-	return inf_mult(s) * shard_mult(s) * sync * perk_mult(s) * mut_bld
+	return shard_mult(s) * sync * perk_mult(s) * mut_bld
 
 static func base_cps(s: Node) -> BigNum:
 	var total: BigNum = BigNum.zero()
@@ -134,8 +123,3 @@ static func accent_color_for_phase(phase: int) -> Color:
 		2: return Color("#ff1e38")
 		3: return Color("#ff3b7a")
 		_: return Color("#00e5ff")
-
-static func myc_cost(s: Node) -> BigNum:
-	var idx: int = mini(int(floor(float(s.infection) / 20.0)), GameData.MYC_COSTS.size() - 1)
-	var red: float = 1.0 - minf(0.8, float(s.perks.get("mycCostRed", 0.0)))
-	return BigNum.from_float(GameData.MYC_COSTS[idx] * red)

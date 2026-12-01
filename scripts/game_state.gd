@@ -3,7 +3,6 @@ extends Node
 signal state_changed
 signal phase_changed(new_phase: int)
 signal phase_completed(finished_phase: int, elapsed_sec: float)
-signal infection_step(step: int)
 signal stall_detected
 signal voice_logged(text: String)
 signal deal_requested(deal: Dictionary)
@@ -15,7 +14,6 @@ const STALL_SECONDS := 180.0
 const DEALS: Array[Dictionary] = [
 	{ "id": "over",     "name": "Кровавый оверклокинг", "rew": "×4 к пассивному доходу на 4 мин.",            "cur": "Экран переходит в жёсткий 1-битный ч/б режим." },
 	{ "id": "eater",    "name": "Пожиратель курсора",   "rew": "×10 к силе клика на 2 мин.",                  "cur": "Кнопки магазина убегают от курсора при наведении." },
-	{ "id": "myc",      "name": "Мицелиевый шок",       "rew": "Мицелий мгновенно 100% на 3 мин.",            "cur": "Кнопка «Очищение» заблокирована на 5 мин." },
 	{ "id": "sac",      "name": "Жертва паствы",        "rew": "Мгновенно: 15 минут текущего CPS.",            "cur": "Сжигает 20% самого дорогого купленного здания." },
 	{ "id": "greed",    "name": "Слепая жадность",      "rew": "×3 ко всему доходу на 6 мин.",                "cur": "Все числа и цены заменены на ERR_0x00." },
 	{ "id": "spam",     "name": "Вирусный спам",        "rew": "Мгновенно: 5 глитч-артефактов 146.",           "cur": "Штраф за пропуск глитча растёт с 5% до 15%." },
@@ -30,7 +28,6 @@ var run_earned: BigNum = BigNum.zero()
 var life_earned: BigNum = BigNum.zero()
 var max_coins: BigNum = BigNum.zero()
 
-var spores: int = 3
 var shards: int = 0
 var free_shards: int = 0
 var spent: int = 0
@@ -47,8 +44,6 @@ var fake_clicks: int = 0
 var b: Array[int] = []
 var b_up: Array = []
 var cu: Dictionary = {}
-var infection: int = 0
-var infection_steps_done: int = 0
 
 var fx: Dictionary = {}
 var perks: Dictionary = {}
@@ -79,8 +74,6 @@ func reset_run_data() -> void:
 	cu.clear()
 	for u: Dictionary in GameData.SYSTEM_UPS:
 		cu[u["k"]] = false
-	infection = 0
-	infection_steps_done = 0
 	phase_time = 0.0
 	fx.clear()
 	click_win.clear()
@@ -117,7 +110,6 @@ func earn(amount: BigNum) -> void:
 		var elapsed := phase_time
 		last_phase = ph
 		phase_time = 0.0
-		spores += 3
 		phase_completed.emit(finished_p, elapsed)
 		phase_changed.emit(ph)
 		var pdata: Dictionary = GameData.PHASES[ph - 1]
@@ -136,8 +128,6 @@ func do_click() -> Dictionary:
 	manual_clicks += 1
 	if manual_clicks == 1:
 		Achievements.try_unlock_by_key("first_click")
-	if manual_clicks % 15 == 0:
-		spores += 1
 
 	var cap: int = GameData.CLICK_CAP + int(perks.get("clickCapAdd", 0))
 	while not click_win.is_empty() and now - click_win[0] > 1.0:
@@ -257,49 +247,12 @@ func buy_upgrade(up: Dictionary) -> bool:
 	state_changed.emit()
 	return true
 
-func buy_spore() -> bool:
-	if infection >= 100:
-		return false
-	var cost: BigNum = Economy.myc_cost(self)
-	if not coins.gte(cost):
-		Audio.play_sfx("error")
-		return false
-	coins = coins.sub(cost)
-	infection = mini(100, infection + 20)
-	spores += 2
-	if infection >= 100:
-		Achievements.try_unlock_by_key("full_inf")
-	Audio.play_sfx("buy")
-	Fox.on_activity()
-	_check_infection_step()
-	state_changed.emit()
-	return true
-
-func purify() -> bool:
-	if float(fx.get("purLock", 0.0)) > 0.0 or infection <= 0:
-		Audio.play_sfx("error")
-		return false
-	coins = coins.mul_float(1.0 - GameData.PURIFY_FRAC)
-	infection = 0
-	infection_steps_done = 0
-	Mutations.purge()
-	Audio.play_sfx("buy")
-	state_changed.emit()
-	return true
-
-func _check_infection_step() -> void:
-	var infection_stage := int(float(infection) / 20.0)
-	while infection_steps_done < infection_stage:
-		infection_steps_done += 1
-		infection_step.emit(infection_steps_done)
-
 func catch_glitch() -> BigNum:
 	buff_until = Time.get_unix_time_from_system() + GameData.BUFF_SEC
-	spores += 3
 	var bonus: BigNum = get_effective_cps().mul_float(5.0)
 	earn(bonus)
 	Audio.play_sfx("win")
-	voice_logged.emit("Переполнение буфера. Ешь. (+3 споры)")
+	voice_logged.emit("Переполнение буфера. Ешь.")
 	state_changed.emit()
 	return bonus
 
@@ -319,9 +272,6 @@ func apply_deal(deal: Dictionary) -> void:
 			fx["over"] = 240.0
 		"eater":
 			fx["eater"] = 120.0
-		"myc":
-			fx["myc"] = 180.0
-			fx["purLock"] = 300.0
 		"sac":
 			earn(get_effective_cps().mul_float(900.0))
 			for i in range(b.size() - 1, -1, -1):
@@ -349,7 +299,7 @@ func apply_deal(deal: Dictionary) -> void:
 	state_changed.emit()
 
 func _check_stall() -> void:
-	if _stall_offered or spores <= 0:
+	if _stall_offered:
 		return
 	var c_val := get_effective_cps().to_float()
 	if c_val <= 0.0:
@@ -418,7 +368,6 @@ func save_game() -> void:
 		"run_earned": run_earned.to_dict(),
 		"life_earned": life_earned.to_dict(),
 		"max_coins": max_coins.to_dict(),
-		"spores": spores,
 		"run_sec": run_sec,
 		"total_sec": total_sec,
 		"phase_time": phase_time,
@@ -427,8 +376,6 @@ func save_game() -> void:
 		"b": b,
 		"b_up": b_up,
 		"cu": cu,
-		"infection": infection,
-		"infection_steps_done": infection_steps_done,
 		"shards": shards,
 		"free_shards": free_shards,
 		"reinc": reinc,
@@ -452,14 +399,11 @@ func load_game() -> void:
 	run_earned = BigNum.from_dict(parsed.get("run_earned"))
 	life_earned = BigNum.from_dict(parsed.get("life_earned"))
 	max_coins = BigNum.from_dict(parsed.get("max_coins"))
-	spores = int(parsed.get("spores", 3))
 	run_sec = float(parsed.get("run_sec", 0.0))
 	total_sec = float(parsed.get("total_sec", 0.0))
 	phase_time = float(parsed.get("phase_time", 0.0))
 	clicks = int(parsed.get("clicks", 0))
 	manual_clicks = int(parsed.get("manual_clicks", 0))
-	infection = int(parsed.get("infection", 0))
-	infection_steps_done = int(parsed.get("infection_steps_done", int(float(infection) / 20.0)))
 	shards = int(parsed.get("shards", 0))
 	free_shards = int(parsed.get("free_shards", 0))
 	reinc = int(parsed.get("reinc", 0))
@@ -467,8 +411,6 @@ func load_game() -> void:
 	for i: int in range(mini(b.size(), saved_b.size())):
 		b[i] = int(saved_b[i])
 
-	# Восстанавливаем пороги купленных улучшений зданий.
-	# Старые сохранения без b_up остаются совместимыми: значения по умолчанию сохраняются.
 	var saved_b_up: Array = parsed.get("b_up", [])
 	for i: int in range(mini(b_up.size(), saved_b_up.size())):
 		if saved_b_up[i] is Array:

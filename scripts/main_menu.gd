@@ -457,7 +457,6 @@ func _wipe_progress() -> void:
 	GameState.reset_run_data()
 	GameState.life_earned = BigNum.zero()
 	GameState.max_coins = BigNum.zero()
-	GameState.spores = 3
 	GameState.shards = 0
 	GameState.free_shards = 0
 	GameState.spent = 0

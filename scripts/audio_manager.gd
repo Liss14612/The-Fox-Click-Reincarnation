@@ -243,7 +243,8 @@ func _process(delta: float) -> void:
 	_amb.volume_db = lerpf(_amb.volume_db, target_db, minf(1.0, delta * 9.0))
 
 	var note_idx := int(_bar_timer / 2.4) % BASS_NOTES.size()
-	var inf_detune := float(Economy.inf_eff(GameState)) / 100.0 * 0.025
+	var phase_norm: float = clampf(float(Economy.phase_of(GameState)) / float(GameData.PHASES.size()), 0.0, 1.0)
+	var inf_detune: float = phase_norm * 0.025
 	var bass_f := BASS_NOTES[note_idx] * (1.0 + sin(_lfo * TAU) * inf_detune)
 	var arp_step := int(_bar_timer * 6.0) % 4
 	var arp_mults: Array[float] = [2.0, 3.0, 4.0, 3.0]
