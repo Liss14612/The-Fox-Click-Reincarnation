@@ -18,7 +18,10 @@ const POOL: Dictionary = {
 var active: Array[String] = []
 
 func _ready() -> void:
-	GameState.phase_changed.connect(func(_new_phase: int) -> void: offer())
+	if GameState.has_signal("phase_reached"):
+		GameState.phase_reached.connect(func(_new_phase: int) -> void: offer())
+	elif GameState.has_signal("phase_changed"):
+		GameState.phase_changed.connect(func(_new_phase: int) -> void: offer())
 
 func offer() -> void:
 	var ids: Array[String] = []
@@ -27,7 +30,11 @@ func offer() -> void:
 			ids.append(k)
 	ids.shuffle()
 	if not ids.is_empty():
-		choices_offered.emit(ids.slice(0, mini(3, ids.size())))
+		var sliced: Array = ids.slice(0, mini(3, ids.size()))
+		var out: Array[String] = []
+		for item in sliced:
+			out.append(str(item))
+		choices_offered.emit(out)
 
 func pick(id: String) -> void:
 	if POOL.has(id) and not (id in active):

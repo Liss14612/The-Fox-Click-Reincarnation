@@ -1,6 +1,7 @@
 class_name MenuFox
 extends Control
 
+const RED := Color("#ff1e38")
 const S := 2.6
 const HEAD_C := Vector2(65.0, 52.0)
 
@@ -87,5 +88,3 @@ func _draw() -> void:
 	_outlined(_p(PackedVector2Array([Vector2(61, 63), Vector2(69, 63), Vector2(65, 68)]), bob),
 		Color.WHITE, Color.WHITE, 1.0)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-const RED := Color("#ff1e38")

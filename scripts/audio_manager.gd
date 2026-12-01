@@ -231,6 +231,19 @@ func _bake_twitch() -> AudioStreamWAV:
 		buf[i] = sin(TAU * ph) * env * 0.22
 	return _make_wav(buf)
 
+func _get_cps_log10() -> float:
+	var cps_val: Variant = Economy.cps(GameState, false)
+	var f_val: float = 0.0
+	if cps_val is BigNum:
+		var bn: BigNum = cps_val
+		if is_zero_approx(bn.mantissa) or bn.mantissa <= 0.0:
+			return 0.0
+		return maxf(0.0, float(bn.exponent) + log(absf(bn.mantissa)) / log(10.0))
+	f_val = float(cps_val)
+	if f_val <= 0.0:
+		return 0.0
+	return maxf(0.0, log(f_val) / log(10.0))
+
 func _process(delta: float) -> void:
 	if not _pb:
 		return
@@ -238,7 +251,7 @@ func _process(delta: float) -> void:
 		twitch_duck -= delta
 	_bar_timer += delta
 
-	var cps_log := clampf(GameState.get_effective_cps().log10_val() / 12.0, 0.0, 1.0)
+	var cps_log := clampf(_get_cps_log10() / 12.0, 0.0, 1.0)
 	var target_db := -48.0 if twitch_duck > 0.0 else lerpf(-30.0, -15.0, cps_log)
 	_amb.volume_db = lerpf(_amb.volume_db, target_db, minf(1.0, delta * 9.0))
 

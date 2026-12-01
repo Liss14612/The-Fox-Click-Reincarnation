@@ -79,8 +79,12 @@ var _seal_scale: float = 0.85
 var _panel_base: Vector2 = Vector2.ZERO
 var _gift_center: Vector2 = Vector2.ZERO
 
+var _intro_tw: Tween
+var _panel_tw: Tween
+var _gift_tw: Tween
 var _light_tw: Tween
 var _pulse_tw: Tween
+var _leave_tw: Tween
 
 var _light_rect: ColorRect
 var _light_mat: ShaderMaterial
@@ -121,6 +125,20 @@ func _ready() -> void:
 	_apply_calm()
 	_begin()
 
+func _exit_tree() -> void:
+	_kill_all_tweens()
+
+func _kill_all_tweens() -> void:
+	for tw: Tween in [_intro_tw, _panel_tw, _gift_tw, _light_tw, _pulse_tw, _leave_tw]:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_intro_tw = null
+	_panel_tw = null
+	_gift_tw = null
+	_light_tw = null
+	_pulse_tw = null
+	_leave_tw = null
+
 # ---------------------------------------------------------------- СБОРКА УЗЛОВ
 
 func _apply_theme() -> void:
@@ -145,7 +163,6 @@ func _build_light() -> void:
 		_light_mat.shader = load(LIGHT_SHADER)
 		_light_rect.material = _light_mat
 	else:
-		# Запасной вариант без шейдера: плоский красный отсвет.
 		var cm := CanvasItemMaterial.new()
 		cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		_light_rect.material = cm
@@ -258,9 +275,11 @@ func _build_tick_player() -> void:
 # ---------------------------------------------------------------- РАСКЛАДКА / РЕЖИМЫ
 
 func _layout() -> void:
+	if _leaving or not is_inside_tree():
+		return
 	var w: float = size.x
 	var h: float = size.y
-	if w < 2.0 or h < 2.0 or _panel == null:
+	if w < 2.0 or h < 2.0 or _panel == null or not is_instance_valid(_panel):
 		return
 
 	var pw: float = clampf(w * 0.62, 520.0, 900.0)
@@ -271,21 +290,26 @@ func _layout() -> void:
 
 	var fox_c := Vector2(w * 0.40, h * 0.36)
 	var fs: float = clampf(h / 900.0 * 1.7, 1.1, 2.4)
-	_fox.scale = Vector2(fs, fs)
-	_fox.position = fox_c - _fox.size * 0.5
+	if _fox != null and is_instance_valid(_fox):
+		_fox.scale = Vector2(fs, fs)
+		_fox.position = fox_c - _fox.size * 0.5
 
 	_gift_center = Vector2(w * 0.62, h * 0.36)
 	_seal_scale = clampf(h / 900.0, 0.7, 1.3) * 0.85
 	var half: float = 108.0 * _seal_scale
-	_seal.scale = Vector2(_seal_scale, _seal_scale)
-	_seal.position = _gift_center - _seal.size * 0.5
-	_click_cap.size = Vector2(220.0, 24.0)
-	_click_cap.position = Vector2(_gift_center.x - 110.0, _gift_center.y - half - 36.0)
-	_coin_lbl.size = Vector2(280.0, 28.0)
-	_coin_lbl.position = Vector2(_gift_center.x - 140.0, _gift_center.y + half + 14.0)
+	if _seal != null and is_instance_valid(_seal):
+		_seal.scale = Vector2(_seal_scale, _seal_scale)
+		_seal.position = _gift_center - _seal.size * 0.5
+	if _click_cap != null and is_instance_valid(_click_cap):
+		_click_cap.size = Vector2(220.0, 24.0)
+		_click_cap.position = Vector2(_gift_center.x - 110.0, _gift_center.y - half - 36.0)
+	if _coin_lbl != null and is_instance_valid(_coin_lbl):
+		_coin_lbl.size = Vector2(280.0, 28.0)
+		_coin_lbl.position = Vector2(_gift_center.x - 140.0, _gift_center.y + half + 14.0)
 
-	_skip_btn.size = Vector2(150.0, 30.0)
-	_skip_btn.position = Vector2(w - 150.0 - 16.0, 14.0)
+	if _skip_btn != null and is_instance_valid(_skip_btn):
+		_skip_btn.size = Vector2(150.0, 30.0)
+		_skip_btn.position = Vector2(w - 150.0 - 16.0, 14.0)
 
 	if _light_mat != null:
 		_light_mat.set_shader_parameter("res", size)
@@ -295,15 +319,15 @@ func _apply_calm() -> void:
 	_calm = FoxSettings.reduce_noise
 	if _light_mat != null:
 		_light_mat.set_shader_parameter("calm", _calm)
-	if _tick_player != null:
+	if _tick_player != null and is_instance_valid(_tick_player):
 		_tick_player.volume_db = -24.0 if _calm else -16.0
-	if _panel != null:
+	if _panel != null and is_instance_valid(_panel):
 		_panel.position = _panel_base
 	_glitch_left = 0.0
 	_push_light()
 
 func _push_light() -> void:
-	if _light_rect == null:
+	if _leaving or _light_rect == null or not is_instance_valid(_light_rect):
 		return
 	var cap: float = 0.8 if _calm else 1.0
 	if _light_mat != null:
@@ -311,7 +335,7 @@ func _push_light() -> void:
 	else:
 		_light_rect.modulate.a = light_level * 0.2 * cap
 	_light_rect.visible = light_level > 0.002
-	if _fox != null:
+	if _fox != null and is_instance_valid(_fox):
 		_fox.light = light_level
 
 # ---------------------------------------------------------------- СЦЕНАРИЙ
@@ -319,14 +343,19 @@ func _push_light() -> void:
 func _begin() -> void:
 	_phase = Phase.DARK
 	_fox.modulate.a = 0.0
-	var tw := create_tween()
-	tw.tween_property(_fox, "modulate:a", 1.0, 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	tw.tween_callback(_fox.open_eyes)
-	tw.tween_interval(0.9)
-	tw.tween_callback(_next_step)
+	if _intro_tw != null and _intro_tw.is_valid():
+		_intro_tw.kill()
+	_intro_tw = create_tween()
+	_intro_tw.tween_property(_fox, "modulate:a", 1.0, 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_intro_tw.tween_callback(func() -> void:
+		if not _leaving and is_inside_tree() and _fox != null and is_instance_valid(_fox):
+			_fox.open_eyes()
+	)
+	_intro_tw.tween_interval(0.9)
+	_intro_tw.tween_callback(_next_step)
 
 func _next_step() -> void:
-	if _leaving:
+	if _leaving or not is_inside_tree():
 		return
 	_step += 1
 	if _step >= STEPS.size():
@@ -346,7 +375,10 @@ func _next_step() -> void:
 
 	_panel.visible = true
 	_panel.modulate.a = 0.0
-	create_tween().tween_property(_panel, "modulate:a", 1.0, 0.25)
+	if _panel_tw != null and _panel_tw.is_valid():
+		_panel_tw.kill()
+	_panel_tw = create_tween()
+	_panel_tw.tween_property(_panel, "modulate:a", 1.0, 0.25)
 
 	if _light_tw != null and _light_tw.is_valid():
 		_light_tw.kill()
@@ -387,6 +419,8 @@ func _apply_panel_style(kind: String) -> void:
 # ---------------------------------------------------------------- ПЕЧАТНАЯ МАШИНКА
 
 func _process(delta: float) -> void:
+	if _leaving or not is_inside_tree():
+		return
 	_lock = maxf(0.0, _lock - delta)
 	_tick_gap = maxf(0.0, _tick_gap - delta)
 	_blink_t += delta
@@ -394,7 +428,7 @@ func _process(delta: float) -> void:
 	match _phase:
 		Phase.TYPING:
 			_tw_wait -= delta
-			while _tw_wait <= 0.0 and _phase == Phase.TYPING:
+			while _tw_wait <= 0.0 and _phase == Phase.TYPING and not _leaving:
 				_type_one()
 		Phase.WAIT_NEXT, Phase.WAIT_CLICK:
 			_read_time += delta
@@ -405,6 +439,9 @@ func _process(delta: float) -> void:
 
 func _type_one() -> void:
 	var idx: int = _text_lbl.visible_characters
+	if idx < 0 or idx >= _total:
+		_finish_typing()
+		return
 	_text_lbl.visible_characters = idx + 1
 
 	var code: int = _text_lbl.text.unicode_at(idx)
@@ -434,13 +471,15 @@ func _tick(code: int) -> void:
 	if _tick_count % every != 0 or _tick_gap > 0.0:
 		return
 	_tick_gap = TICK_MIN_GAP * (2.0 if _calm else 1.0)
-	if _tick_player != null and _tick_player.stream != null:
+	if _tick_player != null and is_instance_valid(_tick_player) and _tick_player.stream != null:
 		_tick_player.pitch_scale = randf_range(0.92, 1.08)
 		_tick_player.play()
 	elif not _calm and tick_fallback_sfx != "":
 		Audio.play_sfx(tick_fallback_sfx)
 
 func _finish_typing() -> void:
+	if _leaving or not is_inside_tree():
+		return
 	_text_lbl.visible_characters = -1
 	_read_time = 0.0
 	_prompt_lbl.visible = true
@@ -455,7 +494,7 @@ func _finish_typing() -> void:
 # ---------------------------------------------------------------- ВВОД
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _leaving:
+	if _leaving or not is_inside_tree():
 		return
 	var is_lmb := false
 	var is_other := false
@@ -473,19 +512,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (is_lmb or is_other):
 		return
 	get_viewport().set_input_as_handled()
-	# На последнем шаге ЛКМ работает только по самой кнопке (её сигнал вызывает _handle_press).
 	if is_lmb and _phase == Phase.WAIT_CLICK:
 		return
 	_handle_press()
 
 func _handle_press() -> void:
-	if _leaving:
+	if _leaving or not is_inside_tree():
 		return
 	match _phase:
 		Phase.TYPING:
 			if _lock > 0.0:
 				return
-			_finish_typing()      # допечатать реплику целиком
+			_finish_typing()
 			_lock = PRESS_LOCK
 		Phase.WAIT_NEXT:
 			if _lock > 0.0 or _read_time < MIN_READ_TIME:
@@ -501,24 +539,35 @@ func _handle_press() -> void:
 # ---------------------------------------------------------------- ДАР КНОПКИ
 
 func _show_gift() -> void:
+	if _leaving or not is_inside_tree():
+		return
 	_seal_ready = false
 	_lock = 0.5
 	_gift.visible = true
 	_gift.modulate.a = 0.0
 	_seal.scale = Vector2.ONE * _seal_scale * 0.6
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(_gift, "modulate:a", 1.0, 0.7)
-	tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.chain().tween_callback(func() -> void:
+	if _gift_tw != null and _gift_tw.is_valid():
+		_gift_tw.kill()
+	_gift_tw = create_tween().set_parallel(true)
+	_gift_tw.tween_property(_gift, "modulate:a", 1.0, 0.7)
+	_gift_tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_gift_tw.chain().tween_callback(func() -> void:
+		if _leaving or not is_inside_tree() or _phase != Phase.WAIT_CLICK:
+			return
 		_seal_ready = true
-		_fox.set_look_target(get_global_transform() * _gift_center)
-		if not _calm:
+		if _fox != null and is_instance_valid(_fox):
+			_fox.set_look_target(get_global_transform() * _gift_center)
+		if not _calm and _seal != null and is_instance_valid(_seal):
+			if _pulse_tw != null and _pulse_tw.is_valid():
+				_pulse_tw.kill()
 			_pulse_tw = create_tween().set_loops()
 			_pulse_tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale * 1.04, 0.8).set_trans(Tween.TRANS_SINE)
 			_pulse_tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale, 0.8).set_trans(Tween.TRANS_SINE)
 	)
 
 func _first_click() -> void:
+	if _leaving or not is_inside_tree():
+		return
 	_phase = Phase.DONE
 	_seal_ready = false
 	if _pulse_tw != null and _pulse_tw.is_valid():
@@ -529,8 +578,13 @@ func _first_click() -> void:
 	_prompt_lbl.visible = false
 
 	if grant_first_click:
-		GameState.do_click()   # сам играет звук и ставит первый клик в статистику
-		_coin_lbl.text = "МОНЕТЫ: %s" % GameState.coins.format_ru()
+		if GameState.has_method("register_click"):
+			GameState.register_click(true)
+		else:
+			GameState.earn(1.0)
+			Audio.play_sfx("click")
+		var coins_txt: String = GameState.coins.format_ru() if (GameState.coins != null and GameState.coins.has_method("format_ru")) else "1"
+		_coin_lbl.text = "МОНЕТЫ: %s" % coins_txt
 	else:
 		Audio.play_sfx("click")
 		_coin_lbl.text = "МОНЕТЫ: 1"
@@ -540,25 +594,24 @@ func _first_click() -> void:
 		tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale * 0.9, 0.05)
 		tw.tween_property(_seal, "scale", Vector2.ONE * _seal_scale, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-	# вспышка света в момент первого удара
 	if _light_tw != null and _light_tw.is_valid():
 		_light_tw.kill()
 	_light_tw = create_tween().set_parallel(true)
 	_light_tw.tween_property(self, "light_level", 1.0, 0.1)
 	_light_tw.tween_property(self, "glitch_level", 0.8, 0.1)
 
-	var seq := create_tween()
-	seq.tween_interval(1.1)
-	seq.tween_callback(func() -> void: _leave(false))
+	_leave_tw = create_tween()
+	_leave_tw.tween_interval(1.1)
+	_leave_tw.tween_callback(func() -> void: _leave(false))
 
 # ---------------------------------------------------------------- ПОМЕХИ / ВЫХОД
 
 func _update_glitch(delta: float) -> void:
-	if _calm or glitch_level <= 0.05 or _panel == null:
+	if _leaving or _calm or glitch_level <= 0.05 or _panel == null or not is_instance_valid(_panel):
 		return
 	if _glitch_left > 0.0:
 		_glitch_left -= delta
-		if _glitch_left <= 0.0:
+		if _glitch_left <= 0.0 and is_instance_valid(_panel):
 			_panel.position = _panel_base
 		return
 	_glitch_cd -= delta
@@ -566,17 +619,32 @@ func _update_glitch(delta: float) -> void:
 		_glitch_cd = randf_range(0.7, 1.7) / maxf(glitch_level, 0.3)
 		_glitch_left = 0.07
 		_panel.position = _panel_base + Vector2(randf_range(-4.0, 4.0), 0.0)
-		_fox.glitch(0.07)
+		if _fox != null and is_instance_valid(_fox):
+			_fox.glitch(0.07)
 
 func _leave(fast: bool) -> void:
-	if _leaving:
+	if _leaving or not is_inside_tree():
 		return
 	_leaving = true
 	_phase = Phase.DONE
-	_skip_btn.disabled = true
-	_panel.position = _panel_base
-	var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tw.tween_property(_fade, "modulate:a", 1.0, 0.35 if fast else 0.9)
-	tw.tween_interval(0.15)
-	tw.tween_callback(func() -> void: get_tree().change_scene_to_file(NEXT_SCENE)
+	_seal_ready = false
+	_kill_all_tweens()
+
+	if _skip_btn != null and is_instance_valid(_skip_btn):
+		_skip_btn.disabled = true
+	if _panel != null and is_instance_valid(_panel):
+		_panel.position = _panel_base
+	if _tick_player != null and is_instance_valid(_tick_player) and _tick_player.playing:
+		_tick_player.stop()
+
+	if _fade == null or not is_instance_valid(_fade):
+		get_tree().change_scene_to_file(NEXT_SCENE)
+		return
+
+	_leave_tw = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_leave_tw.tween_property(_fade, "modulate:a", 1.0, 0.35 if fast else 0.9)
+	_leave_tw.tween_interval(0.15)
+	_leave_tw.tween_callback(func() -> void:
+		if is_inside_tree():
+			get_tree().change_scene_to_file(NEXT_SCENE)
 )

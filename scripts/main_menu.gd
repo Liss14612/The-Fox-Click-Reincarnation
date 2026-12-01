@@ -12,6 +12,7 @@ const CRT_SHADER := "res://shaders/fox_crt.gdshader"
 const TITLE_TEXT := "THE FOX CLICK\nREINCARNATION"
 const GLITCH_GLYPHS := "#%&@01▓░▒/\\"
 const SEAL_SCALE := 1.35
+const SAVE_FILE_FALLBACK := "user://fox_save.json"
 
 @onready var bg: MenuBackground = %MenuBackground
 @onready var visual: Control = %Visual
@@ -53,6 +54,11 @@ var _open_panel: Control = null
 var _has_save: bool = false
 var _crt_mat: ShaderMaterial
 
+func _get_save_path() -> String:
+	if "SAVE_PATH" in GameData:
+		return str(GameData.SAVE_PATH)
+	return SAVE_FILE_FALLBACK
+
 func _ready() -> void:
 	_user_interacted = false
 	fade.color = Color(0.0, 0.0, 0.0, 1.0)
@@ -64,7 +70,7 @@ func _ready() -> void:
 	visual.visible = true
 	_sync_bg_layout()
 
-	_has_save = FileAccess.file_exists(GameData.SAVE_PATH)
+	_has_save = FileAccess.file_exists(_get_save_path())
 	_apply_mono_theme()
 	_style_texts()
 	_style_menu_buttons()
@@ -277,7 +283,6 @@ func _sync_bg_layout() -> void:
 	var xf := visual.get_global_transform()
 	var sc: Vector2 = xf.get_scale()
 	var s := visual.size
-	# Левая колонка: объединение кнопок + верх тега (заголовок и реплика лежат внутри).
 	var ui := Rect2()
 	var first := true
 	for c: Control in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn]:
@@ -294,10 +299,10 @@ func _sync_bg_layout() -> void:
 	)
 
 func _queue_bg_sync() -> void:
-	# Контейнеры раскладывают кнопки с задержкой в кадр: досинхронизируем после него.
 	await get_tree().process_frame
 	if is_inside_tree():
 		_sync_bg_layout()
+
 # ---------------------------------------------------------------- НАЗВАНИЕ / ЛОГ ЛИСА
 
 func _title_glitch_loop() -> void:
@@ -452,27 +457,14 @@ func _on_new_game() -> void:
 		_enter_game()
 
 func _wipe_progress() -> void:
-	if FileAccess.file_exists(GameData.SAVE_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(GameData.SAVE_PATH))
-	GameState.reset_run_data()
-	GameState.life_earned = BigNum.zero()
-	GameState.max_coins = BigNum.zero()
-	GameState.shards = 0
-	GameState.free_shards = 0
-	GameState.spent = 0
-	GameState.tree = {}
-	GameState.perks = {}
-	GameState.reinc = 0
-	GameState.run_sec = 0.0
-	GameState.total_sec = 0.0
-	GameState.phase_time = 0.0
-	GameState.clicks = 0
-	GameState.manual_clicks = 0
-	GameState.fake_clicks = 0
-	GameState.infection = 0
-	GameState.infection_steps_done = 0
-	GameState.last_phase = 1
-	Mutations.purge()
+	var save_path: String = _get_save_path()
+	if FileAccess.file_exists(save_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	if GameState.has_method("_reset_all_state"):
+		GameState._reset_all_state()
+		GameState.state_changed.emit()
+	if "purge" in Mutations:
+		Mutations.purge()
 	_has_save = false
 
 func _shake(mult: float) -> void:

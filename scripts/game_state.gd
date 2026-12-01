@@ -1,425 +1,638 @@
 extends Node
 
 signal state_changed
-signal phase_changed(new_phase: int)
-signal phase_completed(finished_phase: int, elapsed_sec: float)
-signal stall_detected
-signal voice_logged(text: String)
-signal deal_requested(deal: Dictionary)
-signal glitch_spawn_requested(count: int)
-signal screen_flash_requested(intensity: float, shake: bool)
+signal phase_reached(phase_index: int)
+signal reincarnated(new_shards_gained: int)
 
-const STALL_SECONDS := 180.0
-
-const DEALS: Array[Dictionary] = [
-	{ "id": "over",     "name": "Кровавый оверклокинг", "rew": "×4 к пассивному доходу на 4 мин.",            "cur": "Экран переходит в жёсткий 1-битный ч/б режим." },
-	{ "id": "eater",    "name": "Пожиратель курсора",   "rew": "×10 к силе клика на 2 мин.",                  "cur": "Кнопки магазина убегают от курсора при наведении." },
-	{ "id": "sac",      "name": "Жертва паствы",        "rew": "Мгновенно: 15 минут текущего CPS.",            "cur": "Сжигает 20% самого дорогого купленного здания." },
-	{ "id": "greed",    "name": "Слепая жадность",      "rew": "×3 ко всему доходу на 6 мин.",                "cur": "Все числа и цены заменены на ERR_0x00." },
-	{ "id": "spam",     "name": "Вирусный спам",        "rew": "Мгновенно: 5 глитч-артефактов 146.",           "cur": "Штраф за пропуск глитча растёт с 5% до 15%." },
-	{ "id": "rollback", "name": "Откат ядра",           "rew": "Стоимость всех зданий −35% на 3 мин.",        "cur": "Пассивный доход падает до 0 (только клики)." },
-	{ "id": "phantom",  "name": "Фантомная боль",       "rew": "10% шанс критического удара ×250.",           "cur": "Каждый клик без крита сжигает 0.5% монет." },
-	{ "id": "void",     "name": "Сделка с Пустотой",    "rew": "Мгновенно: +25% к монетам забега.",           "cur": "Улучшения заблокированы на 10 мин." },
-	{ "id": "agony",    "name": "Агония Fox OS",        "rew": "×6.66 ко всему доходу на 66 сек.",            "cur": "После баффа: −50% ко всему доходу на 5 мин." }
-]
-
-var coins: BigNum = BigNum.zero()
-var run_earned: BigNum = BigNum.zero()
-var life_earned: BigNum = BigNum.zero()
-var max_coins: BigNum = BigNum.zero()
-
-var shards: int = 0
-var free_shards: int = 0
-var spent: int = 0
-var tree: Dictionary = {}
-var reinc: int = 0
+var coins: BigNum
+var run_earned: BigNum
+var life_earned: BigNum
 
 var run_sec: float = 0.0
-var total_sec: float = 0.0
-var phase_time: float = 0.0
+var total_play_sec: float = 0.0
 var clicks: int = 0
 var manual_clicks: int = 0
 var fake_clicks: int = 0
+var peak_coins: BigNum
 
 var b: Array[int] = []
 var b_up: Array = []
 var cu: Dictionary = {}
 
-var fx: Dictionary = {}
+var shards: int = 0
+var free_shards: int = 0
+var spent: int = 0
+var tree: Dictionary = {}
 var perks: Dictionary = {}
-var buy_amt: String = "1"
-var buff_until: float = 0.0
-var last_phase: int = 1
-var deal_timer: float = 0.0
-var glitch_timer: float = 45.0
-var click_win: Array[float] = []
 
-var _stall_cd: float = 2.0
-var _stall_offered: bool = false
+var rush: float = 0.0
+var reinc: int = 0
+var phase_t: Array = []
+var fx: Dictionary = {}
+var ach: Dictionary = {}
+var settings: Dictionary = {}
+
+var tree_nodes: Dictionary = {}
+var tree_adj: Dictionary = {}
+var tree_edges: Array = []
+
+var last_phase: int = 1
+var last_saved_unix: int = 0
+var _save_timer: float = 0.0
+
+const DEFAULT_PERK_KEYS: Array[String] = [
+	"inc_add", "click_mult", "click_flat", "click_pct_add", "click_cap_add",
+	"crit_chance", "crit_mult_add", "growth_red", "offline_add", "offline_cap_add",
+	"cost_red", "up_cost_red", "up_bonus", "per_bld_100", "diversity",
+	"glitch_life_add", "glitch_loss_red", "glitch_buff_add", "glitch_buff_mult_add",
+	"glitch_freq", "glitch_grab", "fake_gain", "fake_freq",
+	"shard_bonus_add", "shard_gain", "min_shard_red", "curse_red", "reward_mult",
+	"deal_interval_red", "rush_dur", "rush_mult", "start_coins", "start_piggy", "per_reinc"
+]
+
+const DEFAULT_TIER_COUNTS: Array[int] = [1, 3, 5, 5, 5, 5, 5, 3, 2, 1]
+const DEFAULT_TIER_COST: Array[int] = [1, 2, 3, 5, 8, 12, 18, 27, 40, 60]
+
+const DEFAULT_TREE_BRANCHES: Array[Dictionary] = [
+	{
+		"key": "b", "name": "Ветвь Крови", "label": "КРОВЬ", "ang": 180.0, "col": "#ff1e38",
+		"bridge": { "id": "brB", "name": "Мост Крови", "e": { "click_mult": 0.1 } },
+		"nodes": [
+			["Первая кровь", { "click_flat": 1.0 }],
+			["Заточенные когти", { "click_mult": 0.05 }], ["Метка охотника", { "crit_chance": 0.01 }], ["Жажда", { "click_pct_add": 0.002 }],
+			["Рваные раны", { "click_mult": 0.06 }], ["Кровавая искра", { "crit_chance": 0.015 }], ["Привкус железа", { "click_flat": 3.0 }], ["Горячая кровь", { "click_pct_add": 0.003 }], ["Быстрые лапы", { "click_cap_add": 1 }],
+			["Глубокий укус", { "crit_mult_add": 1.0 }], ["Алая вспышка", { "click_mult": 0.08 }], ["Пульс 146", { "click_pct_add": 0.004 }], ["Охотничий азарт", { "crit_chance": 0.02 }], ["Мясной крюк", { "click_flat": 8.0 }],
+			["Ритм бойни", { "click_cap_add": 1 }], ["Кровавый поток", { "click_mult": 0.1 }], ["Хруст костей", { "crit_mult_add": 2.0 }], ["Резня", { "click_pct_add": 0.005 }], ["Прицельный удар", { "crit_chance": 0.025 }],
+			["Багровый рефлекс", { "click_cap_add": 2 }], ["Ярость Лиса", { "click_mult": 0.12 }], ["Вены как провода", { "click_pct_add": 0.006 }], ["Хищный глаз", { "crit_chance": 0.03 }], ["Острее бритвы", { "click_flat": 25.0 }],
+			["Перелом", { "crit_mult_add": 3.0 }], ["Багровая жатва", { "click_mult": 0.15 }], ["Кинетический укус", { "click_pct_add": 0.008 }], ["Метроном смерти", { "click_cap_add": 2 }], ["Аортный разрыв", { "crit_chance": 0.035 }],
+			["Ураган когтей", { "click_mult": 0.2, "click_cap_add": 1 }], ["Кровавая алгебра", { "click_pct_add": 0.012 }], ["Бойня без остановки", { "crit_mult_add": 4.0, "crit_chance": 0.02 }],
+			["Сердцебиение Бога", { "click_pct_add": 0.015, "click_mult": 0.25 }], ["Палач 146", { "crit_chance": 0.05, "crit_mult_add": 6.0 }],
+			["КРОВАВЫЙ ЛИС", { "click_mult": 0.5, "click_pct_add": 0.02, "click_flat": 100.0 }]
+		]
+	},
+	{
+		"key": "d", "name": "Ветвь Данных", "label": "ДАННЫЕ", "ang": 0.0, "col": "#00e5ff",
+		"bridge": { "id": "brD", "name": "Мост Данных", "e": { "cost_red": 0.03 } },
+		"nodes": [
+			["Чистый лист", { "cost_red": 0.02 }],
+			["Дешёвая рабсила", { "cost_red": 0.02 }], ["Кэш-память", { "offline_add": 0.05 }], ["Алгоритм роста", { "growth_red": 0.001 }],
+			["Оптовые закупки", { "cost_red": 0.03 }], ["Ночной режим", { "offline_cap_add": 2.0 }], ["Рефакторинг", { "growth_red": 0.0015 }], ["Скидка для своих", { "up_cost_red": 0.05 }], ["Связка модулей", { "diversity": 0.004 }],
+			["Дефрагментация", { "inc_add": 0.03 }], ["Сжатие цен", { "growth_red": 0.002 }], ["Фоновые процессы", { "offline_add": 0.08 }], ["Конвейер", { "per_bld_100": 0.01 }], ["Бракованные чертежи", { "up_cost_red": 0.06 }],
+			["Резервный канал", { "offline_cap_add": 3.0 }], ["Теневой бюджет", { "cost_red": 0.04 }], ["Синергия блоков", { "diversity": 0.006 }], ["Мемоизация", { "growth_red": 0.0025 }], ["Паразитный доход", { "inc_add": 0.04 }],
+			["Автопилот", { "offline_add": 0.1 }], ["Распределённый кэш", { "per_bld_100": 0.015 }], ["Контрабандные поставки", { "cost_red": 0.05 }], ["Ускорение улучшений", { "up_bonus": 0.03 }], ["Параллельность", { "inc_add": 0.05 }],
+			["Нулевая задержка", { "growth_red": 0.003 }], ["Серверная ферма", { "per_bld_100": 0.02 }], ["Спящий режим", { "offline_cap_add": 4.0 }], ["Многоуровневая синергия", { "diversity": 0.008 }], ["Оптимизатор 146", { "up_cost_red": 0.08 }],
+			["Квантовый кэш", { "offline_add": 0.15, "offline_cap_add": 4.0 }], ["Бесконечный цикл", { "growth_red": 0.004, "cost_red": 0.05 }], ["Теневая сеть", { "inc_add": 0.08, "up_bonus": 0.05 }],
+			["Архив мёртвых душ", { "per_bld_100": 0.03, "diversity": 0.01 }], ["Безлимитный трафик", { "growth_red": 0.005, "up_bonus": 0.08 }],
+			["ЗОЛОТОЕ СЕЧЕНИЕ", { "growth_red": 0.008, "inc_add": 0.15, "offline_add": 0.2 }]
+		]
+	},
+	{
+		"key": "g", "name": "Ветвь Глитча", "label": "ГЛИТЧ", "ang": 270.0, "col": "#d6ff3a",
+		"bridge": { "id": "brG", "name": "Мост Глитча", "e": { "glitch_life_add": 1.0 } },
+		"nodes": [
+			["Битый пиксель", { "glitch_life_add": 1.0 }],
+			["Эхо сбоя", { "glitch_freq": 0.05 }], ["Мягкий откат", { "glitch_loss_red": 0.1 }], ["Эхо-ячейка", { "glitch_grab": 2.0 }],
+			["Долгий отклик", { "glitch_life_add": 1.0 }], ["Жадный перехват", { "glitch_grab": 5.0 }], ["Сброс шума", { "glitch_loss_red": 0.1 }], ["Ложный след", { "fake_gain": 3.0 }], ["Шум в канале", { "glitch_freq": 0.06 }],
+			["Буферный разгон", { "glitch_buff_add": 3.0 }], ["Синхронный сбой", { "inc_add": 0.02 }], ["Фальшивая дверь", { "fake_freq": 0.1 }], ["Страховка сбоя", { "glitch_loss_red": 0.15 }], ["Глитч-резерв", { "glitch_grab": 6.0 }],
+			["Перегрузка", { "glitch_buff_mult_add": 1.0 }], ["Чужие деньги", { "fake_gain": 5.0 }], ["Ускоренный сбой", { "glitch_freq": 0.06 }], ["Резонанс", { "inc_add": 0.03 }], ["Дрожащая рука", { "glitch_life_add": 1.5 }],
+			["Кража кадров", { "glitch_grab": 10.0 }], ["Очистка буфера", { "glitch_buff_add": 3.0 }], ["Ловушка для лжи", { "fake_freq": 0.15 }], ["Гнилой компилятор", { "glitch_freq": 0.07 }], ["Питательный сбой", { "glitch_grab": 8.0 }],
+			["Растяжка буфера", { "glitch_buff_add": 5.0 }], ["Выгодный обман", { "fake_gain": 8.0 }], ["Всплеск данных", { "inc_add": 0.04 }], ["Безболезненный сбой", { "glitch_loss_red": 0.2 }], ["Генератор ошибок", { "glitch_buff_mult_add": 1.5 }],
+			["Каскад ERROR", { "glitch_grab": 20.0, "glitch_freq": 0.08 }], ["Глитч-поток", { "glitch_buff_add": 4.0, "glitch_freq": 0.05 }], ["Мастер подлога", { "fake_gain": 12.0, "fake_freq": 0.2 }],
+			["Хаос-двигатель", { "inc_add": 0.06, "glitch_buff_mult_add": 2.0 }], ["Режим бога ошибок", { "glitch_loss_red": 0.3, "glitch_life_add": 2.0 }],
+			["ТОЧКА СИНГУЛЯРНОГО СБОЯ", { "inc_add": 0.12, "glitch_grab": 30.0, "glitch_buff_mult_add": 2.5, "glitch_freq": 0.1 }]
+		]
+	},
+	{
+		"key": "c", "name": "Ветвь Культа", "label": "КУЛЬТ", "ang": 90.0, "col": "#c77dff",
+		"bridge": { "id": "brC", "name": "Мост Культа", "e": { "shard_bonus_add": 0.002 } },
+		"nodes": [
+			["Первая молитва", { "shard_bonus_add": 0.002 }],
+			["Алтарная свеча", { "start_coins": 500.0 }], ["Шёпот паствы", { "per_reinc": 0.01 }], ["Кровавый шрам", { "curse_red": 0.05 }],
+			["Пепел предков", { "shard_gain": 0.03 }], ["Дар первых", { "start_piggy": 5.0 }], ["Скорбь", { "rush_dur": 30.0 }], ["Покаяние", { "curse_red": 0.06 }], ["Тайный псалом", { "shard_bonus_add": 0.002 }],
+			["Культ чистого тела", { "per_reinc": 0.015 }], ["Ритуал спешки", { "rush_mult": 0.25 }], ["Щедрый дьявол", { "reward_mult": 0.05 }], ["Урожай душ", { "shard_gain": 0.04 }], ["Пепельный капитал", { "start_coins": 5000.0 }],
+			["Отпущение", { "curse_red": 0.08 }], ["Хор мёртвых", { "shard_bonus_add": 0.003 }], ["Рожденные заново", { "start_piggy": 10.0 }], ["Ускорение рассвета", { "rush_dur": 45.0 }], ["Договорная сила", { "deal_interval_red": 0.05 }],
+			["Слепая вера", { "per_reinc": 0.02 }], ["Золото алтаря", { "start_coins": 50000.0 }], ["Оптовая жертва", { "reward_mult": 0.08 }], ["Колесо жатвы", { "shard_gain": 0.05 }], ["Милость Лиса", { "min_shard_red": 1.0 }],
+			["Вечный прах", { "shard_bonus_add": 0.004 }], ["Время течёт вспять", { "rush_mult": 0.4 }], ["Грех без цены", { "curse_red": 0.1 }], ["Фанатизм", { "per_reinc": 0.025 }], ["Конвейер душ", { "shard_gain": 0.06 }],
+			["Купель мучений", { "reward_mult": 0.1, "deal_interval_red": 0.05 }], ["Лисий псалтырь", { "start_coins": 1.0e6, "start_piggy": 20.0 }], ["Мессия руин", { "rush_dur": 90.0, "rush_mult": 0.35 }],
+			["Отречение от боли", { "curse_red": 0.15, "min_shard_red": 1.0 }], ["Алтарь вечной ночи", { "shard_bonus_add": 0.006, "shard_gain": 0.08 }],
+			["ВЕРХОВНЫЙ ЖРЕЦ 146", { "per_reinc": 0.04, "shard_bonus_add": 0.01, "reward_mult": 0.15, "rush_mult": 0.5, "curse_red": 0.1 }]
+		]
+	}
+]
 
 func _ready() -> void:
-	reset_run_data()
-	load_game()
+	_build_tree_graph()
+	_reset_all_state()
+	if not _load_save():
+		_init_perks()
+	_apply_offline_progress()
 	last_phase = Economy.phase_of(self)
-	voice_logged.emit(GameData.PHASES[last_phase - 1]["log"])
+	_sync_peak_coins()
+	state_changed.emit()
 
-func reset_run_data() -> void:
-	coins = BigNum.zero()
-	run_earned = BigNum.zero()
+func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var time_mult: float = 1.0
+	if rush > 0.0:
+		var r_mult: float = float(perks.get("rush_mult", 0.0))
+		if r_mult > 0.0:
+			time_mult += r_mult
+		rush = maxf(0.0, rush - delta)
+
+	var sdt: float = delta * time_mult
+	run_sec += sdt
+	total_play_sec += sdt
+
+	var passive_bn: BigNum = _get_passive_cps_bn()
+	if passive_bn != null:
+		var gained_bn: BigNum = _bn_mul_float(passive_bn, sdt)
+		if gained_bn.to_float() > 0.0:
+			_earn_bignum(gained_bn)
+
+	_tick_fx(sdt)
+
+	_save_timer += delta
+	if _save_timer >= 5.0:
+		_save_timer = 0.0
+		save_game()
+
+func _bn_from_float(val: float) -> BigNum:
+	if is_nan(val) or is_inf(val) or val <= 0.0:
+		return BigNum.new(0.0, 0)
+	return BigNum.new(val, 0)
+
+func _bn_clone(bn: BigNum) -> BigNum:
+	if bn == null:
+		return BigNum.new(0.0, 0)
+	return BigNum.new(bn.mantissa, bn.exponent)
+
+func _bn_mul_float(bn: BigNum, mult: float) -> BigNum:
+	if bn == null:
+		return BigNum.new(0.0, 0)
+	var copy: BigNum = BigNum.new(bn.mantissa * mult, bn.exponent)
+	if copy.has_method("normalize"):
+		copy.normalize()
+	return copy
+
+func _bn_sub(a: BigNum, b_val: BigNum) -> BigNum:
+	if a == null:
+		return BigNum.new(0.0, 0)
+	if b_val == null:
+		return _bn_clone(a)
+	if _bn_cmp(a, b_val) <= 0:
+		return BigNum.new(0.0, 0)
+	var af: float = a.to_float()
+	var bf: float = b_val.to_float()
+	if is_inf(af) or is_inf(bf) or absf(af - bf) > 1e12:
+		return _bn_clone(a)
+	return BigNum.new(maxf(0.0, af - bf), 0)
+
+func _bn_cmp(a: BigNum, b_val: BigNum) -> int:
+	if a == null and b_val == null:
+		return 0
+	if a == null:
+		return -1
+	if b_val == null:
+		return 1
+	if is_zero_approx(a.mantissa) and is_zero_approx(b_val.mantissa):
+		return 0
+	if is_zero_approx(a.mantissa):
+		return -1 if b_val.mantissa > 0.0 else 1
+	if is_zero_approx(b_val.mantissa):
+		return 1 if a.mantissa > 0.0 else -1
+	if a.mantissa > 0.0 and b_val.mantissa < 0.0:
+		return 1
+	if a.mantissa < 0.0 and b_val.mantissa > 0.0:
+		return -1
+	var dir_sign: float = 1.0 if a.mantissa > 0.0 else -1.0
+	if a.exponent != b_val.exponent:
+		return int(dir_sign) if a.exponent > b_val.exponent else -int(dir_sign)
+	if is_equal_approx(a.mantissa, b_val.mantissa):
+		return 0
+	return 1 if a.mantissa > b_val.mantissa else -1
+
+func _get_passive_cps_bn() -> BigNum:
+	var res: Variant = Economy.cps(self, false)
+	if res is BigNum:
+		return res
+	return _bn_from_float(float(res))
+
+func _get_cost_bignum(idx: int, count: int) -> BigNum:
+	var res: Variant = Economy.b_cost_n(self, idx, int(b[idx]), count)
+	if res is BigNum:
+		return res
+	return _bn_from_float(float(res))
+
+func _init_perks() -> void:
+	perks.clear()
+	for k in DEFAULT_PERK_KEYS:
+		perks[k] = 0.0
+
+func recalc_perks() -> void:
+	_init_perks()
+	for node_id in tree.keys():
+		if not bool(tree[node_id]):
+			continue
+		if not tree_nodes.has(node_id):
+			continue
+		var eff: Dictionary = tree_nodes[node_id].get("e", {})
+		for k in eff.keys():
+			perks[k] = float(perks.get(k, 0.0)) + float(eff[k])
+	state_changed.emit()
+
+func _reset_all_state() -> void:
+	coins = BigNum.new(0.0, 0)
+	run_earned = BigNum.new(0.0, 0)
+	life_earned = BigNum.new(0.0, 0)
+	peak_coins = BigNum.new(0.0, 0)
+
+	run_sec = 0.0
+	total_play_sec = 0.0
+	clicks = 0
+	manual_clicks = 0
+	fake_clicks = 0
+
 	b.clear()
 	b_up.clear()
 	for _i in range(GameData.BUILDINGS.size()):
 		b.append(0)
 		b_up.append([])
-	cu.clear()
-	for u: Dictionary in GameData.SYSTEM_UPS:
-		cu[u["k"]] = false
-	phase_time = 0.0
-	fx.clear()
-	click_win.clear()
 
-func is_buff_active() -> bool:
-	return Time.get_unix_time_from_system() < buff_until
+	cu = {}
+	for u in GameData.SYSTEM_UPS:
+		cu[String(u["k"])] = false
 
-func get_effective_cps() -> BigNum:
-	if float(fx.get("rollback", 0.0)) > 0.0:
-		return BigNum.zero()
-	var base: BigNum = Economy.cps(self, is_buff_active())
-	var mult := 1.0
-	if float(fx.get("over", 0.0)) > 0.0:
-		mult *= 4.0
-	if float(fx.get("greed", 0.0)) > 0.0:
-		mult *= 3.0
-	if float(fx.get("agony", 0.0)) > 0.0:
-		mult *= 6.66
-	if float(fx.get("agonyDebuff", 0.0)) > 0.0:
-		mult *= 0.5
-	return base.mul_float(mult)
+	shards = 0
+	free_shards = 0
+	spent = 0
+	tree = {}
+	_init_perks()
 
-func earn(amount: BigNum) -> void:
-	if is_zero_approx(amount.mantissa) or amount.mantissa < 0.0:
+	rush = 0.0
+	reinc = 0
+	fx = {}
+	ach = {}
+	settings = {
+		"fog": true,
+		"reduced_motion": false
+	}
+	_reset_phase_times()
+	last_phase = 1
+
+func _reset_phase_times() -> void:
+	phase_t.clear()
+	var pt_len: int = maxi(0, GameData.PHASES.size() - 1)
+	for _k in range(pt_len):
+		phase_t.append(null)
+
+func _earn_bignum(add_bn: BigNum) -> void:
+	if add_bn == null or add_bn.to_float() <= 0.0:
 		return
-	coins = coins.add(amount)
-	run_earned = run_earned.add(amount)
-	life_earned = life_earned.add(amount)
-	if coins.gte(max_coins):
-		max_coins = coins.copy()
-	var ph: int = Economy.phase_of(self)
-	if ph > last_phase:
-		var finished_p := last_phase
-		var elapsed := phase_time
-		last_phase = ph
-		phase_time = 0.0
-		phase_completed.emit(finished_p, elapsed)
-		phase_changed.emit(ph)
-		var pdata: Dictionary = GameData.PHASES[ph - 1]
-		voice_logged.emit(pdata["log"])
-		screen_flash_requested.emit(1.0, true)
-		if ph >= 5:
-			Achievements.try_unlock_by_key("phase_5")
-		if ph >= 10:
-			Achievements.try_unlock_by_key("phase_10")
-		if ph >= 16:
-			Achievements.try_unlock_by_key("phase_16")
+	coins = coins.add(add_bn)
+	run_earned = run_earned.add(add_bn)
+	life_earned = life_earned.add(add_bn)
+	_sync_peak_coins()
+	_check_phase_timings()
+	_check_phase_change()
 
-func do_click() -> Dictionary:
-	var now: float = Time.get_unix_time_from_system()
+func earn(amount: float) -> void:
+	if is_nan(amount) or is_inf(amount) or amount <= 0.0:
+		return
+	_earn_bignum(_bn_from_float(amount))
+
+func _sync_peak_coins() -> void:
+	if _bn_cmp(coins, peak_coins) > 0:
+		peak_coins = _bn_clone(coins)
+
+func _check_phase_timings() -> void:
+	var run_f: float = run_earned.to_float()
+	var pt_len: int = mini(phase_t.size(), GameData.PHASES.size() - 1)
+	for k in range(pt_len):
+		if phase_t[k] == null:
+			var edge: float = float(GameData.PHASES[k + 1]["edge"])
+			if run_f >= edge:
+				phase_t[k] = run_sec
+
+func _check_phase_change() -> void:
+	var current_p: int = Economy.phase_of(self)
+	if current_p > last_phase:
+		last_phase = current_p
+		phase_reached.emit(current_p)
+	elif current_p < last_phase:
+		last_phase = current_p
+
+func register_click(is_manual: bool = true) -> float:
 	clicks += 1
-	manual_clicks += 1
-	if manual_clicks == 1:
-		Achievements.try_unlock_by_key("first_click")
+	if is_manual:
+		manual_clicks += 1
 
-	var cap: int = GameData.CLICK_CAP + int(perks.get("clickCapAdd", 0))
-	while not click_win.is_empty() and now - click_win[0] > 1.0:
-		click_win.pop_front()
+	var base_click: float = float(Economy.click_base(self))
+	var gain: float = base_click * (1.0 + float(perks.get("click_mult", 0.0)))
+	var pct: float = float(Economy.click_pct(self))
+	if pct > 0.0:
+		gain += _get_passive_cps_bn().to_float() * pct
 
-	var gain: BigNum = BigNum.from_float(Economy.click_base(self))
-	var pct: float = Economy.click_pct(self)
-	if pct > 0.0 and click_win.size() < cap:
-		click_win.append(now)
-		gain = gain.add(get_effective_cps().mul_float(pct))
-
-	gain = gain.mul_float((1.0 + float(perks.get("clickMult", 0.0))) * Mutations.click_mult())
-	if float(fx.get("eater", 0.0)) > 0.0:
-		gain = gain.mul_float(10.0)
-	if float(fx.get("greed", 0.0)) > 0.0:
-		gain = gain.mul_float(3.0)
-	if float(fx.get("agony", 0.0)) > 0.0:
-		gain = gain.mul_float(6.66)
-	if float(fx.get("agonyDebuff", 0.0)) > 0.0:
-		gain = gain.mul_float(0.5)
-
-	var is_crit := false
-	var crit_mult := 1.0
-	if float(fx.get("phantom", 0.0)) > 0.0 and randf() < 0.10:
-		is_crit = true
-		crit_mult = 250.0
-		gain = gain.mul_float(crit_mult)
-	else:
-		var crit_chance: float = minf(0.75, float(perks.get("critChance", 0.0)))
-		if crit_chance > 0.0 and randf() < crit_chance:
-			is_crit = true
-			crit_mult = GameData.CRIT_BASE + float(perks.get("critMultAdd", 0.0))
-			gain = gain.mul_float(crit_mult)
+	var crit_chance: float = minf(0.75, float(perks.get("crit_chance", 0.0)))
+	if crit_chance > 0.0 and randf() < crit_chance:
+		gain *= 5.0 + float(perks.get("crit_mult_add", 0.0))
 
 	earn(gain)
-	if float(fx.get("phantom", 0.0)) > 0.0 and not is_crit:
-		coins = coins.mul_float(0.995)
-
-	Audio.play_sfx("crit" if is_crit else "click")
-	Fox.on_activity()
 	state_changed.emit()
-	return { "gain": gain, "is_crit": is_crit, "crit_mult": crit_mult }
+	return gain
 
-func amt_for(i: int) -> int:
-	if buy_amt == "max":
-		return maxi(1, Economy.max_affordable(self, i, b[i], coins))
-	return int(buy_amt)
-
-func buy_building(i: int) -> bool:
-	var n: int = amt_for(i)
-	var cost: BigNum = Economy.b_cost_n(self, i, b[i], n)
-	if not coins.gte(cost):
-		Audio.play_sfx("error")
+func can_buy_building(idx: int, count: int) -> bool:
+	if idx < 0 or idx >= GameData.BUILDINGS.size() or count <= 0:
 		return false
-	coins = coins.sub(cost)
-	b[i] += n
-	_stall_offered = false
-	if i == 0 and b[0] >= 1:
-		Achievements.try_unlock_by_key("first_piggy")
-	if i == 11 and b[11] >= 1:
-		Achievements.try_unlock_by_key("singularity")
-	Audio.play_sfx("buy")
-	Fox.on_activity()
+	var cost_bn: BigNum = _get_cost_bignum(idx, count)
+	return _bn_cmp(coins, cost_bn) >= 0
+
+func buy_building(idx: int, count: int) -> bool:
+	if not can_buy_building(idx, count):
+		return false
+	var cost_bn: BigNum = _get_cost_bignum(idx, count)
+	coins = _bn_sub(coins, cost_bn)
+	b[idx] = int(b[idx]) + count
+	_check_phase_change()
 	state_changed.emit()
 	return true
 
-func get_available_upgrades() -> Array[Dictionary]:
-	var list: Array[Dictionary] = []
-	var up_red: float = 1.0 - minf(0.6, float(perks.get("upCostRed", 0.0)))
-	for u: Dictionary in GameData.SYSTEM_UPS:
-		var k: String = u["k"]
-		if bool(cu.get(k, false)):
-			continue
-		var req: String = u["req"]
-		if req != "" and not bool(cu.get(req, false)):
-			continue
-		list.append({
-			"type": "sys",
-			"key": k,
-			"label": u["name"],
-			"desc": u["desc"],
-			"cost": BigNum.from_float(float(u["cost"]) * up_red)
-		})
-	for i: int in range(GameData.BUILDINGS.size()):
-		for ti: int in range(GameData.UP_TH.size()):
-			var th: int = GameData.UP_TH[ti]
-			if b[i] >= th and not (th in b_up[i]):
-				list.append({
-					"type": "bld",
-					"bld_idx": i,
-					"th": th,
-					"label": "%s — %s (%d шт)" % [GameData.BUILDINGS[i]["name"], GameData.UP_TIER[ti], th],
-					"desc": "Доход этого здания ×%.1f" % (2.0 + float(perks.get("upBonus", 0.0))),
-					"cost": Economy.up_cost(self, i, th)
-				})
-	list.sort_custom(func(a: Dictionary, b_item: Dictionary) -> bool:
-		return not a["cost"].gte(b_item["cost"])
-	)
-	return list
-
-func buy_upgrade(up: Dictionary) -> bool:
-	if float(fx.get("voidLock", 0.0)) > 0.0:
-		Audio.play_sfx("error")
+func spend_coins(amount: float) -> bool:
+	if amount <= 0.0:
+		return true
+	var cost_bn: BigNum = _bn_from_float(amount)
+	if _bn_cmp(coins, cost_bn) < 0:
 		return false
-	var cost: BigNum = up["cost"]
-	if not coins.gte(cost):
-		Audio.play_sfx("error")
-		return false
-	coins = coins.sub(cost)
-	if up["type"] == "sys":
-		cu[up["key"]] = true
-	else:
-		b_up[int(up["bld_idx"])].append(int(up["th"]))
-	_stall_offered = false
-	Audio.play_sfx("buy")
-	Fox.on_activity()
+	coins = _bn_sub(coins, cost_bn)
 	state_changed.emit()
 	return true
 
-func catch_glitch() -> BigNum:
-	buff_until = Time.get_unix_time_from_system() + GameData.BUFF_SEC
-	var bonus: BigNum = get_effective_cps().mul_float(5.0)
-	earn(bonus)
-	Audio.play_sfx("win")
-	voice_logged.emit("Переполнение буфера. Ешь.")
-	state_changed.emit()
-	return bonus
+func get_new_shards() -> int:
+	var life_f: float = maxf(0.0, life_earned.to_float())
+	var gain_mult: float = 1.0 + float(perks.get("shard_gain", 0.0))
+	var total_possible: int = int(floor(pow(life_f / 1.5e6, 1.0 / 3.0) * gain_mult + 1e-9))
+	return maxi(0, total_possible - shards)
 
-func miss_glitch() -> void:
-	var loss_rate := 0.15 if float(fx.get("spam", 0.0)) > 0.0 else 0.05
-	var lost: BigNum = coins.mul_float(loss_rate)
-	coins = coins.sub(lost)
-	Audio.play_sfx("error")
-	voice_logged.emit("Ты не успел. Я забрал своё: −%s" % lost.format_ru())
-	screen_flash_requested.emit(0.85, true)
-	state_changed.emit()
+func get_min_new_shards() -> int:
+	var red: int = mini(4, int(floor(float(perks.get("min_shard_red", 0.0)))))
+	return maxi(1, 5 - red)
 
-func apply_deal(deal: Dictionary) -> void:
-	var id: String = deal["id"]
-	match id:
-		"over":
-			fx["over"] = 240.0
-		"eater":
-			fx["eater"] = 120.0
-		"sac":
-			earn(get_effective_cps().mul_float(900.0))
-			for i in range(b.size() - 1, -1, -1):
-				if b[i] > 0:
-					b[i] = maxi(0, b[i] - maxi(1, int(floor(float(b[i]) * 0.2))))
-					break
-		"greed":
-			fx["greed"] = 360.0
-		"spam":
-			fx["spam"] = 180.0
-			glitch_spawn_requested.emit(5)
-		"rollback":
-			fx["rollback"] = 180.0
-		"phantom":
-			fx["phantom"] = 120.0
-		"void":
-			earn(run_earned.mul_float(0.25))
-			fx["voidLock"] = 600.0
-		"agony":
-			fx["agony"] = 66.0
-			fx.erase("agonyDebuff")
-	Achievements.try_unlock_by_key("deal_signed")
-	voice_logged.emit("Грех принят: %s." % deal["name"])
-	screen_flash_requested.emit(0.9, true)
-	state_changed.emit()
+func can_reincarnate() -> bool:
+	if float(fx.get("void_lock", 0.0)) > 0.0:
+		return false
+	return get_new_shards() >= get_min_new_shards()
 
-func _check_stall() -> void:
-	if _stall_offered:
-		return
-	var c_val := get_effective_cps().to_float()
-	if c_val <= 0.0:
-		return
-	var cheapest: BigNum = BigNum.new(9.9, 999)
+func perform_reincarnation() -> int:
+	if not can_reincarnate():
+		return 0
+	var gained: int = get_new_shards()
+	if gained <= 0:
+		return 0
+
+	shards += gained
+	reinc += 1
+
+	coins = BigNum.new(float(perks.get("start_coins", 0.0)), 0)
+	run_earned = BigNum.new(0.0, 0)
+	run_sec = 0.0
+	_sync_peak_coins()
+	_reset_phase_times()
+
 	for i in range(GameData.BUILDINGS.size()):
-		var c := Economy.b_cost(self, i, b[i])
-		if not c.gte(cheapest):
-			cheapest = c
-	var gap := cheapest.sub(coins).to_float()
-	if gap > 0.0 and (gap / c_val) > STALL_SECONDS:
-		_stall_offered = true
-		stall_detected.emit()
+		b[i] = 0
+		b_up[i] = []
 
-func step(dt: float) -> void:
-	run_sec += dt
-	total_sec += dt
-	phase_time += dt
-	earn(get_effective_cps().mul_float(dt))
+	var start_piggy: int = int(floor(float(perks.get("start_piggy", 0.0))))
+	if start_piggy > 0 and b.size() > 0:
+		b[0] = start_piggy
 
-	for k: String in fx.keys():
-		fx[k] = float(fx[k]) - dt
-		if float(fx[k]) <= 0.0:
+	for u in GameData.SYSTEM_UPS:
+		cu[String(u["k"])] = false
+
+	var r_dur: float = float(perks.get("rush_dur", 0.0))
+	var r_mult: float = float(perks.get("rush_mult", 0.0))
+	rush = r_dur if r_mult > 0.0 else 0.0
+
+	last_phase = Economy.phase_of(self)
+	reincarnated.emit(gained)
+	save_game()
+	state_changed.emit()
+	return gained
+
+func _tick_fx(dt: float) -> void:
+	for k in fx.keys():
+		var left: float = float(fx[k]) - dt
+		if left <= 0.0:
 			fx.erase(k)
-			if k == "agony":
-				fx["agonyDebuff"] = 300.0
+		else:
+			fx[k] = left
 
-	_stall_cd -= dt
-	if _stall_cd <= 0.0:
-		_stall_cd = 2.0
-		_check_stall()
+func _apply_offline_progress() -> void:
+	if last_saved_unix <= 0:
+		return
+	var now_unix: int = int(Time.get_unix_time_from_system())
+	var elapsed: float = float(maxi(0, now_unix - last_saved_unix))
+	if elapsed <= 10.0:
+		return
 
-	deal_timer += dt
-	if deal_timer >= 900.0:
-		deal_timer = 0.0
-		deal_requested.emit(DEALS[randi() % DEALS.size()])
+	var cap_h: float = 8.0 + float(perks.get("offline_cap_add", 0.0))
+	var rate: float = minf(1.5, 0.5 + float(perks.get("offline_add", 0.0)))
+	var effective_sec: float = minf(elapsed, cap_h * 3600.0)
 
-	glitch_timer -= dt
-	if glitch_timer <= 0.0:
-		glitch_timer = randf_range(55.0, 95.0)
-		glitch_spawn_requested.emit(1)
-
-	state_changed.emit()
-
-func debug_set_phase(p: int) -> void:
-	var idx := clampi(p, 1, GameData.PHASES.size()) - 1
-	var edge := float(GameData.PHASES[idx]["edge"])
-	var val := BigNum.from_float(0.0 if edge == 0.0 else edge * 1.001 + 10.0)
-	run_earned = val.copy()
-	if not coins.gte(val):
-		coins = val.copy()
-	if not life_earned.gte(val):
-		life_earned = val.copy()
-	last_phase = p
-	phase_time = 0.0
-	var pdata: Dictionary = GameData.PHASES[idx]
-	voice_logged.emit(pdata["log"])
-	phase_changed.emit(p)
-	screen_flash_requested.emit(0.8, true)
-	state_changed.emit()
+	var passive_bn: BigNum = _get_passive_cps_bn()
+	if passive_bn != null:
+		var offline_bn: BigNum = _bn_mul_float(passive_bn, effective_sec * rate)
+		if offline_bn.to_float() > 0.0:
+			_earn_bignum(offline_bn)
+	_tick_fx(elapsed)
 
 func save_game() -> void:
-	var data := {
-		"ver": GameData.VERSION,
-		"coins": coins.to_dict(),
-		"run_earned": run_earned.to_dict(),
-		"life_earned": life_earned.to_dict(),
-		"max_coins": max_coins.to_dict(),
+	last_saved_unix = int(Time.get_unix_time_from_system())
+	var payload: Dictionary = {
+		"ver": "fox_alpha_v6_godot",
+		"saved_at": last_saved_unix,
+		"coins": coins.to_float(),
+		"run_earned": run_earned.to_float(),
+		"life_earned": life_earned.to_float(),
+		"peak_coins": peak_coins.to_float(),
 		"run_sec": run_sec,
-		"total_sec": total_sec,
-		"phase_time": phase_time,
+		"total_play_sec": total_play_sec,
 		"clicks": clicks,
 		"manual_clicks": manual_clicks,
-		"b": b,
-		"b_up": b_up,
-		"cu": cu,
+		"fake_clicks": fake_clicks,
+		"b": b.duplicate(),
+		"b_up": b_up.duplicate(true),
+		"cu": cu.duplicate(),
 		"shards": shards,
 		"free_shards": free_shards,
+		"spent": spent,
+		"tree": tree.duplicate(),
+		"rush": rush,
 		"reinc": reinc,
-		"mutations": Mutations.active,
-		"ach": Achievements.unlocked
+		"phase_t": phase_t.duplicate(),
+		"fx": fx.duplicate(),
+		"ach": ach.duplicate(),
+		"settings": settings.duplicate()
 	}
-	var f := FileAccess.open(GameData.SAVE_PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(data))
+	var file := FileAccess.open("user://fox_save.json", FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(payload))
 
-func load_game() -> void:
-	if not FileAccess.file_exists(GameData.SAVE_PATH):
-		return
-	var f := FileAccess.open(GameData.SAVE_PATH, FileAccess.READ)
-	if not f:
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
+func _load_save() -> bool:
+	if not FileAccess.file_exists("user://fox_save.json"):
+		return false
+	var file := FileAccess.open("user://fox_save.json", FileAccess.READ)
+	if file == null:
+		return false
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-	coins = BigNum.from_dict(parsed.get("coins"))
-	run_earned = BigNum.from_dict(parsed.get("run_earned"))
-	life_earned = BigNum.from_dict(parsed.get("life_earned"))
-	max_coins = BigNum.from_dict(parsed.get("max_coins"))
-	run_sec = float(parsed.get("run_sec", 0.0))
-	total_sec = float(parsed.get("total_sec", 0.0))
-	phase_time = float(parsed.get("phase_time", 0.0))
-	clicks = int(parsed.get("clicks", 0))
-	manual_clicks = int(parsed.get("manual_clicks", 0))
-	shards = int(parsed.get("shards", 0))
-	free_shards = int(parsed.get("free_shards", 0))
-	reinc = int(parsed.get("reinc", 0))
-	var saved_b: Array = parsed.get("b", [])
-	for i: int in range(mini(b.size(), saved_b.size())):
-		b[i] = int(saved_b[i])
+		return false
+	var d: Dictionary = parsed
 
-	var saved_b_up: Array = parsed.get("b_up", [])
-	for i: int in range(mini(b_up.size(), saved_b_up.size())):
-		if saved_b_up[i] is Array:
-			b_up[i] = saved_b_up[i].duplicate()
+	coins = BigNum.new(float(d.get("coins", 0.0)), 0)
+	run_earned = BigNum.new(float(d.get("run_earned", 0.0)), 0)
+	life_earned = BigNum.new(float(d.get("life_earned", 0.0)), 0)
+	peak_coins = BigNum.new(float(d.get("peak_coins", coins.to_float())), 0)
 
-	var saved_cu: Dictionary = parsed.get("cu", {})
-	for k: String in cu.keys():
-		cu[k] = bool(saved_cu.get(k, false))
-	var saved_muts: Array = parsed.get("mutations", [])
-	Mutations.load_active(saved_muts)
-	var saved_ach: Dictionary = parsed.get("ach", {})
-	Achievements.load_unlocked(saved_ach)
+	run_sec = float(d.get("run_sec", 0.0))
+	total_play_sec = float(d.get("total_play_sec", run_sec))
+	clicks = int(d.get("clicks", 0))
+	manual_clicks = int(d.get("manual_clicks", clicks))
+	fake_clicks = int(d.get("fake_clicks", 0))
+
+	var raw_b: Array = d.get("b", [])
+	for i in range(GameData.BUILDINGS.size()):
+		b[i] = int(raw_b[i]) if i < raw_b.size() else 0
+
+	var raw_bup: Array = d.get("b_up", [])
+	for i in range(GameData.BUILDINGS.size()):
+		if i < raw_bup.size() and typeof(raw_bup[i]) == TYPE_ARRAY:
+			b_up[i] = (raw_bup[i] as Array).duplicate()
+		else:
+			b_up[i] = []
+
+	var raw_cu: Dictionary = d.get("cu", {})
+	for u in GameData.SYSTEM_UPS:
+		var key: String = String(u["k"])
+		cu[key] = bool(raw_cu.get(key, false))
+
+	shards = int(d.get("shards", 0))
+	free_shards = int(d.get("free_shards", 0))
+	spent = int(d.get("spent", 0))
+	tree = {}
+	var raw_tree: Dictionary = d.get("tree", {})
+	for k in raw_tree.keys():
+		if tree_nodes.has(String(k)) and bool(raw_tree[k]):
+			tree[String(k)] = 1
+	recalc_perks()
+
+	rush = float(d.get("rush", 0.0))
+	reinc = int(d.get("reinc", 0))
+
+	var pt_len: int = maxi(0, GameData.PHASES.size() - 1)
+	var raw_pt: Array = d.get("phase_t", [])
+	phase_t.clear()
+	for k in range(pt_len):
+		if k < raw_pt.size() and raw_pt[k] != null:
+			phase_t.append(float(raw_pt[k]))
+		else:
+			phase_t.append(null)
+
+	fx = d.get("fx", {}).duplicate() if typeof(d.get("fx", {})) == TYPE_DICTIONARY else {}
+	ach = d.get("ach", {}).duplicate() if typeof(d.get("ach", {})) == TYPE_DICTIONARY else {}
+	if typeof(d.get("settings", {})) == TYPE_DICTIONARY:
+		for sk in (d["settings"] as Dictionary).keys():
+			settings[sk] = d["settings"][sk]
+
+	last_saved_unix = int(d.get("saved_at", 0))
+	return true
+
+func _build_tree_graph() -> void:
+	tree_nodes.clear()
+	tree_adj.clear()
+	tree_edges.clear()
+
+	var add_node := func(id: String, title: String, eff: Dictionary, cost: int, x: float, y: float, br: String, kind: String, tier: int) -> void:
+		tree_nodes[id] = {
+			"id": id, "name": title, "e": eff, "cost": cost,
+			"x": x, "y": y, "br": br, "kind": kind, "tier": tier
+		}
+		tree_adj[id] = []
+
+	var edge_set: Dictionary = {}
+	var link_nodes := func(a: String, b_id: String) -> void:
+		var k: String = "%s|%s" % [a, b_id] if a < b_id else "%s|%s" % [b_id, a]
+		if edge_set.has(k):
+			return
+		edge_set[k] = true
+		tree_edges.append([a, b_id])
+		(tree_adj[a] as Array).append(b_id)
+		(tree_adj[b_id] as Array).append(a)
+
+	add_node.call("core", "Точка входа // Ядро 146", { "inc_add": 0.05 }, 1, 0.0, 0.0, "core", "core", -1)
+	add_node.call("ring", "Печать пересечения", { "inc_add": 0.1, "per_reinc": 0.01 }, 8, -36.0, -36.0, "core", "bridge", -1)
+	link_nodes.call("core", "ring")
+
+	var deg2rad: float = PI / 180.0
+
+	for branch in DEFAULT_TREE_BRANCHES:
+		var b_key: String = String(branch["key"])
+		var ang: float = float(branch["ang"]) * deg2rad
+		var dx: float = cos(ang)
+		var dy: float = sin(ang)
+		var px: float = -dy
+		var py: float = dx
+
+		var bridge: Dictionary = branch["bridge"]
+		var bx: float = snappedf(dx * 68.0, 0.1)
+		var by: float = snappedf(dy * 68.0, 0.1)
+		var br_id: String = String(bridge["id"])
+		add_node.call(br_id, String(bridge["name"]), bridge.get("e", {}), 2, bx, by, b_key, "bridge", -1)
+		link_nodes.call("core", br_id)
+		if b_key == "b" or b_key == "g":
+			link_nodes.call("ring", br_id)
+
+		var nodes_list: Array = branch["nodes"]
+		var idx: int = 0
+		var prev_ids: Array[String] = [br_id]
+		var prev_x: Array[float] = [0.0]
+
+		for t in range(DEFAULT_TIER_COUNTS.size()):
+			var cnt: int = int(DEFAULT_TIER_COUNTS[t])
+			var cost: int = int(DEFAULT_TIER_COST[t]) if t < DEFAULT_TIER_COST.size() else 1
+			var cur_ids: Array[String] = []
+			var cur_x: Array[float] = []
+
+			for j in range(cnt):
+				if idx >= nodes_list.size():
+					break
+				var xj: float = float(j) - (float(cnt) - 1.0) / 2.0
+				var spec: Array = nodes_list[idx]
+				var nx: float = snappedf(dx * (124.0 + float(t) * 58.0) + px * (xj * 54.0), 0.1)
+				var ny: float = snappedf(dy * (124.0 + float(t) * 58.0) + py * (xj * 54.0), 0.1)
+				var nid: String = "%s%d" % [b_key, idx]
+				var kind: String = "key" if t >= 8 else "node"
+				add_node.call(nid, String(spec[0]), spec[1], cost, nx, ny, b_key, kind, t)
+				cur_ids.append(nid)
+				cur_x.append(xj)
+				idx += 1
+
+			for j in range(cur_ids.size()):
+				if t == 0:
+					link_nodes.call(cur_ids[j], prev_ids[0])
+					continue
+				var ranked: Array = []
+				for k in range(prev_x.size()):
+					ranked.append({ "k": k, "d": absf(prev_x[k] - cur_x[j]) })
+				ranked.sort_custom(func(a_item: Dictionary, b_item: Dictionary) -> bool:
+					return float(a_item["d"]) < float(b_item["d"])
+				)
+				link_nodes.call(cur_ids[j], prev_ids[int(ranked[0]["k"])])
+				if ranked.size() > 1 and float(ranked[1]["d"]) <= 1.05:
+					link_nodes.call(cur_ids[j], prev_ids[int(ranked[1]["k"])])
+
+			for j in range(1, cur_ids.size()):
+				link_nodes.call(cur_ids[j - 1], cur_ids[j])
+
+			prev_ids = cur_ids
+			prev_x = cur_x

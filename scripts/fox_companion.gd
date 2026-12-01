@@ -28,9 +28,15 @@ var sleep_lines: Array[String] = [
 ]
 
 func _ready() -> void:
-	GameState.phase_changed.connect(func(p: int) -> void:
-		say_forced("ЭВОЛЮЦИЯ // Фаза %d: «%s»!" % [p, GameData.PHASES[p - 1]["name"]])
-	)
+	if GameState.has_signal("phase_reached"):
+		GameState.phase_reached.connect(_on_phase_reached)
+	elif GameState.has_signal("phase_changed"):
+		GameState.phase_changed.connect(_on_phase_reached)
+
+func _on_phase_reached(p: int) -> void:
+	var idx: int = clampi(p - 1, 0, GameData.PHASES.size() - 1)
+	var phase_name: String = str(GameData.PHASES[idx].get("name", "Фаза"))
+	say_forced("ЭВОЛЮЦИЯ // Фаза %d: «%s»!" % [p, phase_name])
 
 func _process(delta: float) -> void:
 	_afk += delta

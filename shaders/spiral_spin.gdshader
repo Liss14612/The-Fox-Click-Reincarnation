@@ -19,5 +19,7 @@ void fragment() {
 	mat2 m = mat2(vec2(c, -s), vec2(s, c));
 
 	vec2 rotated_uv = pivot + m * delta;
-	COLOR = texture(TEXTURE, rotated_uv) * COLOR;
+	float inside = step(0.0, rotated_uv.x) * step(rotated_uv.x, 1.0)
+	             * step(0.0, rotated_uv.y) * step(rotated_uv.y, 1.0);
+	COLOR = texture(TEXTURE, clamp(rotated_uv, vec2(0.0), vec2(1.0))) * COLOR * inside;
 }

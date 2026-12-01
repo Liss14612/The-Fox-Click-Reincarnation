@@ -121,9 +121,10 @@ func format_ru() -> String:
 			return str(snappedf(v, 0.1))
 		return str(int(floor(v)))
 	var idx: int = int(floor(float(exponent) / 3.0))
-	if idx >= GameData.SUF.size():
+	if idx < 0 or idx >= 12:
 		return "%.2fe%d" % [mantissa, exponent]
+	const SUF_LIST: Array[String] = ["", "тыс", "млн", "млрд", "трлн", "квдрлн", "квинтлн", "секстлн", "септлн", "октлн", "нонлн", "децлн"]
 	var rem: int = exponent % 3
-	var scaled: float = mantissa * pow(10.0, rem)
-	var num_str: String = "%.2f" % scaled if scaled < 10.0 else ("%.1f" % scaled if scaled < 100.0 else "%d" % int(round(scaled)))
-	return "%s %s" % [num_str, GameData.SUF[idx]]
+	var scaled: float = mantissa * pow(10.0, float(rem))
+	var num_str: String = "%.2f" % scaled if scaled < 10.0 else ("%.1f" % scaled if scaled < 100.0 else "%.0f" % scaled)
+	return "%s %s" % [num_str, SUF_LIST[idx]]

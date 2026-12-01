@@ -27,18 +27,18 @@ const vec3 SCAR_B      = vec3(138.0, 10.0, 34.0) / 255.0;  // #8a0a22
 
 // ---------------------------------------------------------------- ПАРАМЕТРЫ ТИРОВ (мин → макс по intensity)
 
-const float BR_MIN[4] = float[4](0.34, 0.44, 0.54, 0.64);
-const float BR_MAX[4] = float[4](0.46, 0.58, 0.72, 0.90);
-const float SP_MIN[4] = float[4](0.20, 0.40, 0.60, 0.70);
-const float SP_MAX[4] = float[4](0.30, 0.55, 0.85, 1.10);
-const float PH_MIN[4] = float[4](0.0, 0.35, 0.9, 1.0);   // пульс, Гц
-const float PH_MAX[4] = float[4](0.0, 0.50, 1.2, 1.6);
-const float GL_MIN[4] = float[4](9.0, 6.5, 5.0, 4.0);    // глитч-срыв раз в N секунд
-const float GL_MAX[4] = float[4](6.0, 4.5, 3.2, 2.2);
-const float GRAIN[4]  = float[4](0.030, 0.040, 0.050, 0.060);
-const float VIGN[4]   = float[4](0.50, 0.45, 0.40, 0.35);
-const float GRID_W[4] = float[4](1.0, 0.85, 0.55, 0.35);
-const float TB[4]     = float[4](0.45, 0.65, 0.85, 1.0); // жёсткость луча входа
+const float BR_MIN[4]     = float[4](0.34, 0.44, 0.54, 0.64);
+const float BR_MAX[4]     = float[4](0.46, 0.58, 0.72, 0.90);
+const float SP_MIN[4]     = float[4](0.20, 0.40, 0.60, 0.70);
+const float SP_MAX[4]     = float[4](0.30, 0.55, 0.85, 1.10);
+const float PH_MIN[4]     = float[4](0.0, 0.35, 0.9, 1.0);   // пульс, Гц
+const float PH_MAX[4]     = float[4](0.0, 0.50, 1.2, 1.6);
+const float GL_IV_SLOW[4] = float[4](9.0, 6.5, 5.0, 4.0);    // интервал глитча при intensity = 0 (сек)
+const float GL_IV_FAST[4] = float[4](6.0, 4.5, 3.2, 2.2);    // интервал глитча при intensity = 1 (сек)
+const float GRAIN[4]      = float[4](0.030, 0.040, 0.050, 0.060);
+const float VIGN[4]       = float[4](0.50, 0.45, 0.40, 0.35);
+const float GRID_W[4]     = float[4](1.0, 0.85, 0.55, 0.35);
+const float TB[4]         = float[4](0.45, 0.65, 0.85, 1.0); // жёсткость луча входа
 
 const float PULSE_AMP = 0.35;
 
@@ -161,7 +161,7 @@ void fragment() {
 
 	// --- глитч-срыв + срыв на луче входа (сдвигают только рисунок фона)
 	vec2 suv = uv;
-	float gl_iv = mix(GL_MIN[ti], GL_MAX[ti], ie);
+	float gl_iv = mix(GL_IV_SLOW[ti], GL_IV_FAST[ti], ie);
 	float gcyc = t / gl_iv;
 	float gk = floor(gcyc);
 	float gf = fract(gcyc) * gl_iv;
