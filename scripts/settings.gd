@@ -11,7 +11,7 @@ var button_bounce: bool = true
 var autoclick_hold: bool = false
 # Видео
 var reduce_noise: bool = false     # снижает шум, CRT, мерцание
-var fullscreen: bool = false
+var fullscreen: bool = true
 # Аудио
 var master_volume: float = 0.8     # 0..1
 var sfx_on: bool = true
@@ -23,7 +23,7 @@ func _ready() -> void:
 		button_bounce = bool(c.get_value("general", "button_bounce", true))
 		autoclick_hold = bool(c.get_value("general", "autoclick_hold", false))
 		reduce_noise = bool(c.get_value("video", "reduce_noise", false))
-		fullscreen = bool(c.get_value("video", "fullscreen", false))
+		fullscreen = bool(c.get_value("video", "fullscreen", true))
 		master_volume = clampf(float(c.get_value("audio", "master_volume", 0.8)), 0.0, 1.0)
 		sfx_on = bool(c.get_value("audio", "sfx_on", true))
 	# Аудио-шины создаёт Audio (автозагрузка после этой), поэтому применяем отложенно

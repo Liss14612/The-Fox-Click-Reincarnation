@@ -33,17 +33,34 @@ var crit_glow: float = 0.0
 var shockwaves: Array[Dictionary] = []
 var click_sparks: Array[Dictionary] = []
 
+var _buf3 := PackedVector2Array()
+var _buf4 := PackedVector2Array()
+var _buf5 := PackedVector2Array()
+var _buf6 := PackedVector2Array()
+var _buf_dyn := PackedVector2Array()
+var _drawn_tier: int = -1
+var _drawn_inf: int = -1
+var _drawn_hovered: bool = false
+
 func _ready() -> void:
+	_buf3.resize(3)
+	_buf4.resize(4)
+	_buf5.resize(5)
+	_buf6.resize(6)
 	custom_minimum_size = Vector2(216, 216)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	mouse_entered.connect(func() -> void: hovered = true)
+	mouse_entered.connect(func() -> void:
+		hovered = true
+		queue_redraw()
+	)
 	mouse_exited.connect(func() -> void:
 		hovered = false
 		is_pressed = false
+		queue_redraw()
 	)
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
 		if event.pressed:
 			is_pressed = true
 			clicked.emit(get_global_mouse_position())
@@ -75,41 +92,70 @@ func trigger_hit_vfx(is_crit: bool) -> void:
 		})
 
 func _process(delta: float) -> void:
-	time_acc += delta
+	var dirty: bool = (tier != _drawn_tier or infection_pct != _drawn_inf or hovered != _drawn_hovered)
+	if tier >= 3:
+		time_acc += delta
+		dirty = true
+
 	var target: float = 1.0 if is_pressed else 0.0
-	press_anim = lerpf(press_anim, target, minf(1.0, delta * 28.0))
-	crit_glow = maxf(0.0, crit_glow - delta * 3.5)
+	if not is_equal_approx(press_anim, target):
+		press_anim = lerpf(press_anim, target, minf(1.0, delta * 28.0))
+		if absf(press_anim - target) < 0.002:
+			press_anim = target
+		dirty = true
 
-	var i := shockwaves.size() - 1
-	while i >= 0:
-		var sw: Dictionary = shockwaves[i]
-		sw["r"] = lerpf(float(sw["r"]), float(sw["max_r"]), minf(1.0, delta * 9.0))
-		sw["alpha"] = float(sw["alpha"]) - delta * 2.1
-		if float(sw["alpha"]) <= 0.0:
-			shockwaves[i] = shockwaves[shockwaves.size() - 1]
-			shockwaves.pop_back()
-		i -= 1
+	if crit_glow > 0.0:
+		crit_glow = maxf(0.0, crit_glow - delta * 3.5)
+		dirty = true
 
-	i = click_sparks.size() - 1
-	while i >= 0:
-		var sp: Dictionary = click_sparks[i]
-		sp["pos"] = Vector2(sp["pos"]) + Vector2(sp["vel"]) * delta
-		sp["vel"] = Vector2(sp["vel"]) * 0.92
-		sp["life"] = float(sp["life"]) - delta
-		if float(sp["life"]) <= 0.0:
-			click_sparks[i] = click_sparks[click_sparks.size() - 1]
-			click_sparks.pop_back()
-		i -= 1
+	if not shockwaves.is_empty():
+		var i := shockwaves.size() - 1
+		while i >= 0:
+			var sw: Dictionary = shockwaves[i]
+			sw["r"] = lerpf(float(sw["r"]), float(sw["max_r"]), minf(1.0, delta * 9.0))
+			sw["alpha"] = float(sw["alpha"]) - delta * 2.1
+			if float(sw["alpha"]) <= 0.0:
+				shockwaves[i] = shockwaves[shockwaves.size() - 1]
+				shockwaves.pop_back()
+			i -= 1
+		dirty = true
 
-	queue_redraw()
+	if not click_sparks.is_empty():
+		var i := click_sparks.size() - 1
+		while i >= 0:
+			var sp: Dictionary = click_sparks[i]
+			sp["pos"] = Vector2(sp["pos"]) + Vector2(sp["vel"]) * delta
+			sp["vel"] = Vector2(sp["vel"]) * 0.92
+			sp["life"] = float(sp["life"]) - delta
+			if float(sp["life"]) <= 0.0:
+				click_sparks[i] = click_sparks[click_sparks.size() - 1]
+				click_sparks.pop_back()
+			i -= 1
+		dirty = true
+
+	if dirty:
+		queue_redraw()
 
 func _to_cap(pt: Vector2, cap_c: Vector2) -> Vector2:
 	return cap_c + (pt - SIGIL_CENTER) * SIGIL_SCALE
 
 func _poly_to_cap(pts: PackedVector2Array, cap_c: Vector2, close_loop: bool = false) -> PackedVector2Array:
 	var n := pts.size()
-	var out := PackedVector2Array()
-	out.resize(n + (1 if close_loop else 0))
+	var target_len := n + (1 if close_loop else 0)
+	var out: PackedVector2Array
+	match target_len:
+		3:
+			out = _buf3
+		4:
+			out = _buf4
+		5:
+			out = _buf5
+		6:
+			out = _buf6
+		_:
+			if _buf_dyn.size() != target_len:
+				_buf_dyn.resize(target_len)
+			out = _buf_dyn
 	for idx in range(n):
 		out[idx] = cap_c + (pts[idx] - SIGIL_CENTER) * SIGIL_SCALE
 	if close_loop:
@@ -117,6 +163,9 @@ func _poly_to_cap(pts: PackedVector2Array, cap_c: Vector2, close_loop: bool = fa
 	return out
 
 func _draw() -> void:
+	_drawn_tier = tier
+	_drawn_inf = infection_pct
+	_drawn_hovered = hovered
 	var c := size * 0.5
 	var bezel_r := 92.0
 	var cap_r := 72.0

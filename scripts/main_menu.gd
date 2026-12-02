@@ -53,6 +53,9 @@ var _user_interacted: bool = false
 var _open_panel: Control = null
 var _has_save: bool = false
 var _crt_mat: ShaderMaterial
+var _archive_rows: Array[Dictionary] = []
+var _archive_empty_sb: StyleBoxEmpty
+var _archive_hover_sb: StyleBoxFlat
 
 func _get_save_path() -> String:
 	if "SAVE_PATH" in GameData:
@@ -113,7 +116,8 @@ func _ready() -> void:
 			if _user_interacted and not _entering and not b.disabled:
 				Audio.play_sfx("ui")
 		)
-	FoxSettings.reduce_noise_changed.connect(func(_on: bool) -> void: _apply_noise_mode())
+	if not FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.connect(_on_reduce_noise_changed)
 
 	visual.resized.connect(_layout_visual)
 	title_lbl.resized.connect(func() -> void:
@@ -138,6 +142,13 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion or event is InputEventMouseButton or event is InputEventKey or event is InputEventJoypadButton:
 		_user_interacted = true
+
+func _exit_tree() -> void:
+	if FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.disconnect(_on_reduce_noise_changed)
+
+func _on_reduce_noise_changed(_on: bool) -> void:
+	_apply_noise_mode()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and _open_panel != null:
@@ -352,12 +363,6 @@ func _restore_title() -> void:
 	title_lbl.scale = Vector2.ONE
 	title_lbl.modulate = Color.WHITE
 
-func _fmt_time(sec: float) -> String:
-	var s := int(sec)
-	if s >= 3600:
-		return "%d:%02d:%02d" % [floori(float(s) / 3600.0), floori(float(s % 3600) / 60.0), s % 60]
-	return "%02d:%02d" % [floori(float(s) / 60.0), s % 60]
-
 func _voice_text() -> String:
 	if GameState.reinc > 0:
 		return "> Fox OS: Снова ты? Реинкарнация №%d." % GameState.reinc
@@ -413,36 +418,54 @@ func _open_archive() -> void:
 	_show_panel(archive_panel)
 
 func _populate_archive() -> void:
-	for c: Node in archive_list.get_children():
-		c.queue_free()
 	var entries: Array[Dictionary] = Achievements.listing()
 	var open_cnt := 0
-	for e: Dictionary in entries:
-		var ok: bool = e["ok"]
-		if ok:
-			open_cnt += 1
-		var row := Button.new()
-		row.flat = true
-		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		row.focus_mode = Control.FOCUS_NONE
-		for st: String in ["normal", "pressed", "focus"]:
-			row.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-		var hv := StyleBoxFlat.new()
-		hv.bg_color = Color(1.0, 0.0, 0.2, 0.12)
-		row.add_theme_stylebox_override("hover", hv)
-		row.add_theme_font_size_override("font_size", 13)
-		row.add_theme_color_override("font_color", RED if ok else RED_DIM)
-		row.add_theme_color_override("font_hover_color", RED_SOFT if ok else RED_DIM)
-		if ok:
-			row.text = "[OK]     %s   %s" % [e["path"], e["title"]]
-		else:
-			row.text = "[LOCKED] /sys/146/%03d.log   ???" % int(e["id"])
-		var lore: String = e["lore"]
-		row.pressed.connect(func() -> void:
-			lore_lbl.text = ("> " + lore) if ok else "> [ДОСТУП ЗАПРЕЩЁН]"
-			Audio.play_sfx("ui")
-		)
-		archive_list.add_child(row)
+	if _archive_rows.is_empty():
+		_archive_empty_sb = StyleBoxEmpty.new()
+		_archive_hover_sb = StyleBoxFlat.new()
+		_archive_hover_sb.bg_color = Color(1.0, 0.0, 0.2, 0.12)
+		for i: int in range(entries.size()):
+			var e: Dictionary = entries[i]
+			var ok: bool = e["ok"]
+			if ok:
+				open_cnt += 1
+			var row := Button.new()
+			row.flat = true
+			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			row.focus_mode = Control.FOCUS_NONE
+			for st: String in ["normal", "pressed", "focus"]:
+				row.add_theme_stylebox_override(st, _archive_empty_sb)
+			row.add_theme_stylebox_override("hover", _archive_hover_sb)
+			row.add_theme_font_size_override("font_size", 13)
+			row.add_theme_color_override("font_color", RED if ok else RED_DIM)
+			row.add_theme_color_override("font_hover_color", RED_SOFT if ok else RED_DIM)
+			row.text = ("[OK]     %s   %s" % [e["path"], e["title"]]) if ok else ("[LOCKED] /sys/146/%03d.log   ???" % int(e["id"]))
+			var row_data: Dictionary = {
+				"btn": row,
+				"ok": ok,
+				"lore": str(e["lore"])
+			}
+			row.pressed.connect(func() -> void:
+				lore_lbl.text = ("> " + str(row_data["lore"])) if bool(row_data["ok"]) else "> [ДОСТУП ЗАПРЕЩЁН]"
+				Audio.play_sfx("ui")
+			)
+			archive_list.add_child(row)
+			_archive_rows.append(row_data)
+	else:
+		var count: int = mini(entries.size(), _archive_rows.size())
+		for i: int in range(count):
+			var e: Dictionary = entries[i]
+			var row_data: Dictionary = _archive_rows[i]
+			var ok: bool = e["ok"]
+			if ok:
+				open_cnt += 1
+			if bool(row_data["ok"]) != ok:
+				var row: Button = row_data["btn"]
+				row_data["ok"] = ok
+				row_data["lore"] = str(e["lore"])
+				row.add_theme_color_override("font_color", RED if ok else RED_DIM)
+				row.add_theme_color_override("font_hover_color", RED_SOFT if ok else RED_DIM)
+				row.text = ("[OK]     %s   %s" % [e["path"], e["title"]]) if ok else ("[LOCKED] /sys/146/%03d.log   ???" % int(e["id"]))
 	archive_title.text = "/SYS/146 // ДОСТИЖЕНИЯ  [%d / %d]" % [open_cnt, Achievements.TOTAL]
 	lore_lbl.text = "> Выбери файл."
 
@@ -450,21 +473,21 @@ func _populate_archive() -> void:
 
 func _on_new_game() -> void:
 	if _has_save:
-		confirm_lbl.text = "ПЕРЕЗАПИСАТЬ СОХРАНЕНИЕ?\nВесь прогресс забега будет удалён. Достижения и рекорды фаз останутся."
+		confirm_lbl.text = "ПЕРЕЗАПИСАТЬ СОХРАНЕНИЕ?\nВесь прогресс забега и реинкарнаций будет удалён. Достижения останутся."
 		_show_panel(confirm_panel)
 		no_btn.grab_focus()
 	else:
 		_enter_game()
 
 func _wipe_progress() -> void:
-	var save_path: String = _get_save_path()
-	if FileAccess.file_exists(save_path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
-	if GameState.has_method("_reset_all_state"):
+	if GameState.has_method("reset_all_state"):
+		GameState.reset_all_state()
+	elif GameState.has_method("_reset_all_state"):
 		GameState._reset_all_state()
-		GameState.state_changed.emit()
 	if "purge" in Mutations:
 		Mutations.purge()
+	GameState.state_changed.emit()
+	GameState.save_game()
 	_has_save = false
 
 func _shake(mult: float) -> void:

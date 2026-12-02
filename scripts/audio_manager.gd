@@ -59,7 +59,9 @@ func _ensure_bus(bus_name: String) -> void:
 
 func set_sound(on: bool) -> void:
 	sound_on = on
-	AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), not on)
+	var master_idx: int = AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, (not on) or FoxSettings.master_volume <= 0.001)
 
 func duck_for_twitch(sec: float = 0.45) -> void:
 	twitch_duck = sec

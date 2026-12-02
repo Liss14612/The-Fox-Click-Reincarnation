@@ -3,8 +3,12 @@ extends Node
 var _last_min: int = -1
 var _secret_done: bool = false
 var _away: bool = false
+var _night_greeted: bool = false
 
-func _ready() -> void:
+func on_enter_main() -> void:
+	if _night_greeted:
+		return
+	_night_greeted = true
 	var dt: Dictionary = Time.get_datetime_dict_from_system()
 	var h: int = int(dt.get("hour", 12))
 	if h >= 0 and h < 5:

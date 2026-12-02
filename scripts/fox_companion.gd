@@ -28,10 +28,13 @@ var sleep_lines: Array[String] = [
 ]
 
 func _ready() -> void:
-	if GameState.has_signal("phase_reached"):
-		GameState.phase_reached.connect(_on_phase_reached)
-	elif GameState.has_signal("phase_changed"):
-		GameState.phase_changed.connect(_on_phase_reached)
+	if GameState.has_signal("phase_changed"):
+		if not GameState.phase_changed.is_connected(_on_phase_reached):
+			GameState.phase_changed.connect(_on_phase_reached)
+
+func _exit_tree() -> void:
+	if GameState.has_signal("phase_changed") and GameState.phase_changed.is_connected(_on_phase_reached):
+		GameState.phase_changed.disconnect(_on_phase_reached)
 
 func _on_phase_reached(p: int) -> void:
 	var idx: int = clampi(p - 1, 0, GameData.PHASES.size() - 1)

@@ -21,11 +21,21 @@ static func from_float(val: float) -> BigNum:
 	return BigNum.new(val, 0)
 
 static func pow_float(base: float, power: float) -> BigNum:
+	if is_nan(base) or is_nan(power):
+		return zero()
 	if is_zero_approx(power):
 		return one()
 	if base <= 0.0:
 		return zero()
+	if is_inf(power):
+		return BigNum.new(INF, 0) if (base > 1.0 and power > 0.0) else zero()
 	var log_val: float = power * (log(base) / log(10.0))
+	if is_nan(log_val):
+		return zero()
+	if is_inf(log_val) or log_val > 999999999.0:
+		return BigNum.new(INF, 0) if log_val > 0.0 else zero()
+	if log_val < -999999999.0:
+		return zero()
 	var exp_part: int = int(floor(log_val))
 	var man_part: float = pow(10.0, log_val - float(exp_part))
 	return BigNum.new(man_part, exp_part)
@@ -78,8 +88,10 @@ func div(other: BigNum) -> BigNum:
 	return BigNum.new(mantissa / other.mantissa, exponent - other.exponent)
 
 func log10_val() -> float:
-	if mantissa <= 0.0:
+	if is_nan(mantissa) or mantissa <= 0.0:
 		return -INF
+	if is_inf(mantissa):
+		return INF
 	return float(exponent) + (log(mantissa) / log(10.0))
 
 func gte(other: BigNum) -> bool:

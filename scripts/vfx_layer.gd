@@ -9,6 +9,7 @@ var active_glitches: Array[Dictionary] = []
 var bg_bits: Array[Dictionary] = []
 var glitch_style: StyleBoxFlat
 var time_acc: float = 0.0
+var _reduce_noise: bool = false
 
 func _ready() -> void:
 	layer = 5
@@ -30,6 +31,23 @@ func _ready() -> void:
 			"vy": randf_range(0.025, 0.075),
 			"size": randf_range(2.0, 4.0)
 		})
+
+	_on_reduce_noise_changed(FoxSettings.reduce_noise)
+	if not FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.connect(_on_reduce_noise_changed)
+
+func _exit_tree() -> void:
+	if FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.disconnect(_on_reduce_noise_changed)
+
+func _on_reduce_noise_changed(enabled: bool) -> void:
+	_reduce_noise = enabled
+	if enabled:
+		for g: Dictionary in active_glitches:
+			var btn: Button = g["btn"]
+			if is_instance_valid(btn):
+				btn.position = Vector2(g["base_pos"])
+				btn.modulate.a = 1.0
 
 func spawn_floating_text(pos: Vector2, txt: String, color: Color = Color("#ff1e38"), scale_mult: float = 1.0) -> void:
 	floating_texts.append({
@@ -88,7 +106,9 @@ func spawn_glitch_artifact(life_sec: float = 8.0) -> void:
 			var gpos := btn.position + btn.size * 0.5
 			btn.queue_free()
 			var bonus: BigNum = GameState.catch_glitch()
-			spawn_purchase_burst(gpos, "БУФЕР ×7! +%s" % bonus.format_ru(), true)
+			var bmult: float = Economy.buff_mult(GameState)
+			var bstr: String = "%d" % int(round(bmult)) if is_equal_approx(bmult, round(bmult)) else "%.1f" % bmult
+			spawn_purchase_burst(gpos, "БУФЕР ×%s! +%s" % [bstr, bonus.format_ru()], true)
 	)
 
 func clear_glitches() -> void:
@@ -140,8 +160,12 @@ func _process(delta: float) -> void:
 		g["life"] = float(g["life"]) - delta
 		var btn: Button = g["btn"]
 		if is_instance_valid(btn):
-			btn.position = Vector2(g["base_pos"]) + Vector2(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
-			btn.modulate.a = clampf(float(g["life"]) / 1.5, 0.35, 1.0)
+			if _reduce_noise:
+				btn.position = Vector2(g["base_pos"])
+				btn.modulate.a = 1.0
+			else:
+				btn.position = Vector2(g["base_pos"]) + Vector2(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
+				btn.modulate.a = clampf(float(g["life"]) / 1.5, 0.35, 1.0)
 		if float(g["life"]) <= 0.0:
 			active_glitches.remove_at(i)
 			if is_instance_valid(btn):

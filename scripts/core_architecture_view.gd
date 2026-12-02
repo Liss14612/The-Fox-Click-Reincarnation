@@ -7,7 +7,7 @@ const ROWS: int = 2
 
 const MODULE_SHORTS: Array[String] = [
 	"КОПИЛКА", "БАК", "ТАЙНИК", "ЛАРЁК", "ПИТОН", "ТЕРМИНАЛ",
-	"АЛТАРЬ", "ХРАМ", "СЕРВЕР", "ПЬЕДЕСТАЛ", "МИЦЕЛИЙ", "СИНГУЛЯРН."
+	"АЛТАРЬ", "ХРАМ", "СЕРВЕР", "ПЬЕДЕСТАЛ", "УЗЕЛ", "СИНГУЛЯРН."
 ]
 
 var building_counts: Array[int] = []
@@ -23,8 +23,17 @@ var _hovered_idx: int = -1
 var _hud_active_lbl: Label
 var _hud_hover_lbl: Label
 var _canvas_area: Control
+var _wave_pts := PackedVector2Array()
+var _glyph_pts4 := PackedVector2Array()
+var _glyph_pts5 := PackedVector2Array()
+var _slot_rects: Array[Rect2] = []
+var _cached_sz: Vector2 = Vector2(-1.0, -1.0)
 
 func _ready() -> void:
+	_wave_pts.resize(7)
+	_glyph_pts4.resize(4)
+	_glyph_pts5.resize(5)
+	_slot_rects.resize(SLOTS_COUNT)
 	custom_minimum_size = Vector2(360.0, 186.0)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -103,6 +112,11 @@ func sync_from_state(
 	total_c: float = 0.0,
 	inf_pct: int = 0
 ) -> void:
+	var changed: bool = (
+		counts != building_counts
+		or inf_pct != infection_pct
+		or not is_equal_approx(total_c, total_cps)
+	)
 	building_counts = counts
 	building_names = names
 	building_cps = cps_list
@@ -123,6 +137,9 @@ func sync_from_state(
 		_hud_hover_lbl.text = "%s: ×%d (%.1f/с · %.1f%%)" % [b_name, own, b_c, share]
 	else:
 		_hud_hover_lbl.text = "Наведи на модуль для телеметрии" if active > 0 else "Ядро пусто — купи первый модуль"
+
+	if changed and _canvas_area != null and is_instance_valid(_canvas_area):
+		_canvas_area.queue_redraw()
 
 func _get_slot_rect(idx: int, area_size: Vector2) -> Rect2:
 	var pad_x: float = 6.0
@@ -146,8 +163,7 @@ func _gui_input(event: InputEvent) -> void:
 	if _canvas_area == null or not is_instance_valid(_canvas_area):
 		return
 	if event is InputEventMouseMotion:
-		var mm: InputEventMouseMotion = event as InputEventMouseMotion
-		var local_pos: Vector2 = mm.position - _canvas_area.position
+		var local_pos: Vector2 = _canvas_area.get_local_mouse_position()
 		var found: int = -1
 		for i: int in range(SLOTS_COUNT):
 			var slot_rect: Rect2 = _get_slot_rect(i, _canvas_area.size)
@@ -159,21 +175,35 @@ func _gui_input(event: InputEvent) -> void:
 			sync_from_state(building_counts, building_names, building_cps, total_cps, infection_pct)
 			_canvas_area.queue_redraw()
 
+func _has_active_animation() -> bool:
+	if infection_pct > 0:
+		return true
+	var sz: int = building_counts.size()
+	for idx: int in [4, 6, 9, 11]:
+		if idx < sz and building_counts[idx] > 0:
+			return true
+	for i: int in range(mini(SLOTS_COUNT - 1, sz - 1)):
+		if building_counts[i] > 0 and building_counts[i + 1] > 0:
+			return true
+	return false
+
 func _process(delta: float) -> void:
+	if _canvas_area == null or not is_instance_valid(_canvas_area) or not is_visible_in_tree():
+		return
+	if not _has_active_animation():
+		return
 	_t += delta * 1.5
-	if _canvas_area != null and is_instance_valid(_canvas_area):
-		_canvas_area.queue_redraw()
+	_canvas_area.queue_redraw()
 
 func _draw_dashed_rect(rect: Rect2, color: Color, width: float) -> void:
-	var pts: PackedVector2Array = PackedVector2Array([
-		rect.position,
-		Vector2(rect.end.x, rect.position.y),
-		rect.end,
-		Vector2(rect.position.x, rect.end.y),
-		rect.position
-	])
-	for i: int in range(4):
-		_canvas_area.draw_dashed_line(pts[i], pts[i + 1], color, width, 4.0, true)
+	var tl := rect.position
+	var tr := Vector2(rect.end.x, rect.position.y)
+	var br := rect.end
+	var bl := Vector2(rect.position.x, rect.end.y)
+	_canvas_area.draw_dashed_line(tl, tr, color, width, 4.0, true)
+	_canvas_area.draw_dashed_line(tr, br, color, width, 4.0, true)
+	_canvas_area.draw_dashed_line(br, bl, color, width, 4.0, true)
+	_canvas_area.draw_dashed_line(bl, tl, color, width, 4.0, true)
 
 func _draw_module_glyph(idx: int, center: Vector2, col: Color) -> void:
 	match idx:
@@ -192,11 +222,11 @@ func _draw_module_glyph(idx: int, center: Vector2, col: Color) -> void:
 			_canvas_area.draw_line(center + Vector2(10.0, -1.0), center + Vector2(0.0, -8.0), col, 1.5)
 		4:
 			_canvas_area.draw_rect(Rect2(center + Vector2(-8.0, -7.0), Vector2(16.0, 14.0)), col, false, 1.2)
-			var pts: PackedVector2Array = PackedVector2Array()
-			for x: int in range(-6, 7, 2):
-				var wy: float = sin(float(x) * 0.7 + _t * 3.0) * 3.2
-				pts.append(center + Vector2(float(x), wy))
-			_canvas_area.draw_polyline(pts, col, 1.6, true)
+			for wi: int in range(7):
+				var x: float = float(-6 + wi * 2)
+				var wy: float = sin(x * 0.7 + _t * 3.0) * 3.2
+				_wave_pts[wi] = center + Vector2(x, wy)
+			_canvas_area.draw_polyline(_wave_pts, col, 1.6, true)
 		5:
 			_canvas_area.draw_rect(Rect2(center + Vector2(-9.0, -7.0), Vector2(18.0, 11.0)), col, false, 1.5)
 			_canvas_area.draw_line(center + Vector2(-4.0, 6.0), center + Vector2(4.0, 6.0), col, 1.5)
@@ -204,25 +234,23 @@ func _draw_module_glyph(idx: int, center: Vector2, col: Color) -> void:
 			_canvas_area.draw_circle(center + Vector2(0.0, -4.0 + sin(_t * 2.0) * 1.2), 3.0, col)
 			_canvas_area.draw_line(center + Vector2(-8.0, 7.0), center + Vector2(8.0, 7.0), col, 1.8)
 		7:
-			_canvas_area.draw_polyline(PackedVector2Array([
-				center + Vector2(-8.0, 7.0),
-				center + Vector2(0.0, -8.0),
-				center + Vector2(8.0, 7.0),
-				center + Vector2(-8.0, 7.0)
-			]), col, 1.5, true)
+			_glyph_pts4[0] = center + Vector2(-8.0, 7.0)
+			_glyph_pts4[1] = center + Vector2(0.0, -8.0)
+			_glyph_pts4[2] = center + Vector2(8.0, 7.0)
+			_glyph_pts4[3] = _glyph_pts4[0]
+			_canvas_area.draw_polyline(_glyph_pts4, col, 1.5, true)
 		8:
 			_canvas_area.draw_rect(Rect2(center + Vector2(-7.0, -8.0), Vector2(14.0, 16.0)), col, false, 1.5)
 			_canvas_area.draw_line(center + Vector2(-4.0, -4.0), center + Vector2(4.0, -4.0), col, 1.5)
 			_canvas_area.draw_line(center + Vector2(-4.0, 0.0), center + Vector2(4.0, 0.0), col, 1.5)
 			_canvas_area.draw_line(center + Vector2(-4.0, 4.0), center + Vector2(4.0, 4.0), col, 1.5)
 		9:
-			_canvas_area.draw_polyline(PackedVector2Array([
-				center + Vector2(0.0, -8.0),
-				center + Vector2(5.0, 0.0),
-				center + Vector2(0.0, 8.0),
-				center + Vector2(-5.0, 0.0),
-				center + Vector2(0.0, -8.0)
-			]), col, 1.5, true)
+			_glyph_pts5[0] = center + Vector2(0.0, -8.0)
+			_glyph_pts5[1] = center + Vector2(5.0, 0.0)
+			_glyph_pts5[2] = center + Vector2(0.0, 8.0)
+			_glyph_pts5[3] = center + Vector2(-5.0, 0.0)
+			_glyph_pts5[4] = _glyph_pts5[0]
+			_canvas_area.draw_polyline(_glyph_pts5, col, 1.5, true)
 			var orb: Vector2 = center + Vector2(cos(_t * 2.5) * 9.0, sin(_t * 2.5) * 4.0)
 			_canvas_area.draw_circle(orb, 2.2, Color("#c77dff"))
 		10:
@@ -240,9 +268,11 @@ func _draw_architecture() -> void:
 		return
 
 	var font: Font = get_theme_default_font()
-	var rects: Array[Rect2] = []
-	for i: int in range(SLOTS_COUNT):
-		rects.append(_get_slot_rect(i, sz))
+	if sz != _cached_sz:
+		_cached_sz = sz
+		for i: int in range(SLOTS_COUNT):
+			_slot_rects[i] = _get_slot_rect(i, sz)
+	var rects: Array[Rect2] = _slot_rects
 
 	for i: int in range(SLOTS_COUNT - 1):
 		var c1: Vector2 = rects[i].get_center()

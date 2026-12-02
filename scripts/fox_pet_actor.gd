@@ -30,7 +30,29 @@ var _tw_busy: bool = false
 var bubble: PanelContainer
 var bubble_lbl: Label
 
+var _base_body := PackedVector2Array([Vector2(46, 70), Vector2(84, 70), Vector2(92, 118), Vector2(40, 118)])
+var _base_ear_l := PackedVector2Array([Vector2(40, 20), Vector2(57, 38), Vector2(42, 52)])
+var _base_face := PackedVector2Array([Vector2(42, 52), Vector2(65, 76), Vector2(88, 52), Vector2(73, 38), Vector2(57, 38)])
+var _base_nose := PackedVector2Array([Vector2(61, 63), Vector2(69, 63), Vector2(65, 68)])
+var _fill3 := PackedVector2Array()
+var _close3 := PackedVector2Array()
+var _fill4 := PackedVector2Array()
+var _close4 := PackedVector2Array()
+var _fill5 := PackedVector2Array()
+var _close5 := PackedVector2Array()
+var _last_bubble_x: float = -65.0
+var _last_redraw_t: float = -1.0
+var _last_redraw_mouse: Vector2 = Vector2(-1.0, -1.0)
+var _last_redraw_tier: int = -1
+var _last_redraw_sleep: bool = false
+
 func _ready() -> void:
+	_fill3.resize(3)
+	_close3.resize(4)
+	_fill4.resize(4)
+	_close4.resize(5)
+	_fill5.resize(5)
+	_close5.resize(6)
 	custom_minimum_size = Vector2(130, 140)
 	size = Vector2(130, 140)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -52,10 +74,15 @@ func _ready() -> void:
 	bubble_lbl.add_theme_font_size_override("font_size", 12)
 	bubble.add_child(bubble_lbl)
 
-	Fox.say.connect(func(txt: String) -> void: _type_bubble(txt))
+	if not Fox.say.is_connected(_type_bubble):
+		Fox.say.connect(_type_bubble)
 
 	# Первичная реплика тоже через печатную машинку
 	_type_bubble("Жми на красную печать! Нам нужна энергия!")
+
+func _exit_tree() -> void:
+	if Fox.say.is_connected(_type_bubble):
+		Fox.say.disconnect(_type_bubble)
 
 # Реакция на клик игрока по кнопке (вызывается из main.gd)
 func react(is_crit: bool = false) -> void:
@@ -146,7 +173,10 @@ func _process(delta: float) -> void:
 		target = Vector2(r.position.x + SIT_DX, r.position.y + r.size.y * SIT_Y_FRAC + SIT_DY)
 	else:
 		target = Vector2(120.0, vp.y - 142.0)
-	position = position.lerp(target, minf(1.0, delta * 10.0))
+	if position.distance_squared_to(target) > 0.01:
+		position = position.lerp(target, minf(1.0, delta * 10.0))
+	else:
+		position = target
 
 	# облачко не вылезает за края окна
 	var shift: float = 0.0
@@ -154,22 +184,47 @@ func _process(delta: float) -> void:
 		shift = 12.0 - (position.x - 65.0)
 	elif position.x + 195.0 > vp.x - 12.0:
 		shift = (vp.x - 12.0) - (position.x + 195.0)
-	bubble.position.x = -65.0 + shift
-	queue_redraw()
+	var new_bx: float = -65.0 + shift
+	if not is_equal_approx(new_bx, _last_bubble_x):
+		_last_bubble_x = new_bx
+		bubble.position.x = new_bx
+
+	if not is_visible_in_tree():
+		return
+	var calm: bool = FoxSettings.reduce_noise
+	var mpos: Vector2 = get_global_mouse_position()
+	var animating: bool = (
+		not calm
+		or _hop > 0.0
+		or _wake > 0.0
+		or _ear_twitch > 0.0
+		or _blink > 0.0
+		or ct != _last_redraw_tier
+		or sleeping != _last_redraw_sleep
+		or (not sleeping and not mpos.is_equal_approx(_last_redraw_mouse))
+		or absf(_t - _last_redraw_t) >= (0.04 if calm else 0.0)
+	)
+	if animating:
+		_last_redraw_t = _t
+		_last_redraw_mouse = mpos
+		_last_redraw_tier = ct
+		_last_redraw_sleep = sleeping
+		queue_redraw()
 
 func _pt(v: Vector2, bob: float) -> Vector2:
 	return v + Vector2(0.0, bob)
 
-func _poly(pts: PackedVector2Array, bob: float) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	out.resize(pts.size())
-	for i in range(pts.size()):
-		out[i] = _pt(pts[i], bob)
-	return out
+func _fill_from(src: PackedVector2Array, bob: float, fill_out: PackedVector2Array, close_out: PackedVector2Array) -> void:
+	var n: int = src.size()
+	for i: int in range(n):
+		var p := Vector2(src[i].x, src[i].y + bob)
+		fill_out[i] = p
+		close_out[i] = p
+	close_out[n] = fill_out[0]
 
-func _shape(pts: PackedVector2Array, fill: Color, line: Color, w: float) -> void:
-	draw_colored_polygon(pts, fill)
-	draw_polyline(pts + PackedVector2Array([pts[0]]), line, w, true)
+func _shape_buf(fill_pts: PackedVector2Array, close_pts: PackedVector2Array, fill: Color, line: Color, w: float) -> void:
+	draw_colored_polygon(fill_pts, fill)
+	draw_polyline(close_pts, line, w, true)
 
 func _draw() -> void:
 	var tier: int = Economy.tier_of(Economy.phase_of(GameState))
@@ -185,36 +240,54 @@ func _draw() -> void:
 	draw_circle(Vector2(65.0, 128.0), 24.0, Color(0, 0, 0, 0.7))
 
 	# хвост свисает вниз с края кнопки и покачивается
-	var tail: PackedVector2Array = _poly(PackedVector2Array([
-		Vector2(48, 100), Vector2(26 + sway * 0.4, 112), Vector2(10 + sway, 132), Vector2(22 + sway, 136), Vector2(40, 116)
-	]), body_bob)
-	_shape(tail, Color("#1e0408"), red, 2.0)
+	_fill5[0] = Vector2(48.0, 100.0 + body_bob)
+	_fill5[1] = Vector2(26.0 + sway * 0.4, 112.0 + body_bob)
+	_fill5[2] = Vector2(10.0 + sway, 132.0 + body_bob)
+	_fill5[3] = Vector2(22.0 + sway, 136.0 + body_bob)
+	_fill5[4] = Vector2(40.0, 116.0 + body_bob)
+	for i: int in range(5):
+		_close5[i] = _fill5[i]
+	_close5[5] = _fill5[0]
+	_shape_buf(_fill5, _close5, Color("#1e0408"), red, 2.0)
+
 	if tier >= 3:
-		var tail2: PackedVector2Array = _poly(PackedVector2Array([
-			Vector2(50, 96), Vector2(30, 104 - sway * 0.3), Vector2(16, 120 - sway), Vector2(30, 122 - sway), Vector2(46, 108)
-		]), body_bob)
-		_shape(tail2, Color("#160205"), Color("#c0392b"), 1.6)
+		_fill5[0] = Vector2(50.0, 96.0 + body_bob)
+		_fill5[1] = Vector2(30.0, 104.0 - sway * 0.3 + body_bob)
+		_fill5[2] = Vector2(16.0, 120.0 - sway + body_bob)
+		_fill5[3] = Vector2(30.0, 122.0 - sway + body_bob)
+		_fill5[4] = Vector2(46.0, 108.0 + body_bob)
+		for i: int in range(5):
+			_close5[i] = _fill5[i]
+		_close5[5] = _fill5[0]
+		_shape_buf(_fill5, _close5, Color("#160205"), Color("#c0392b"), 1.6)
 
 	# туловище (сидит)
-	var body: PackedVector2Array = _poly(PackedVector2Array([Vector2(46, 70), Vector2(84, 70), Vector2(92, 118), Vector2(40, 118)]), body_bob)
-	_shape(body, Color("#180306"), red if tier >= 2 else Color("#c0392b"), 2.0)
+	_fill_from(_base_body, body_bob, _fill4, _close4)
+	_shape_buf(_fill4, _close4, Color("#180306"), red if tier >= 2 else Color("#c0392b"), 2.0)
 
 	# передние лапки
 	draw_rect(Rect2(_pt(Vector2(54, 104), body_bob), Vector2(8, 16)), Color("#240408"), true)
 	draw_rect(Rect2(_pt(Vector2(68, 104), body_bob), Vector2(8, 16)), Color("#240408"), true)
 
 	# уши
-	_shape(_poly(PackedVector2Array([Vector2(40, 20), Vector2(57, 38), Vector2(42, 52)]), head_bob),
-		Color("#1a0205"), red, 2.2)
+	_fill_from(_base_ear_l, head_bob, _fill3, _close3)
+	_shape_buf(_fill3, _close3, Color("#1a0205"), red, 2.2)
+
 	var tw: Vector2 = Vector2(randf_range(-5.0, 5.0), randf_range(-6.0, 3.0)) if _ear_twitch > 0.0 else Vector2.ZERO
 	var perk: Vector2 = Vector2(0.0, -6.0) if _wake > 0.0 else Vector2.ZERO
-	_shape(_poly(PackedVector2Array([Vector2(90, 20) + tw + perk, Vector2(73, 38), Vector2(88, 52)]), head_bob),
+	_fill3[0] = Vector2(90.0 + tw.x + perk.x, 20.0 + tw.y + perk.y + head_bob)
+	_fill3[1] = Vector2(73.0, 38.0 + head_bob)
+	_fill3[2] = Vector2(88.0, 52.0 + head_bob)
+	for i: int in range(3):
+		_close3[i] = _fill3[i]
+	_close3[3] = _fill3[0]
+	_shape_buf(_fill3, _close3,
 		Color("#2d050b") if _ear_twitch > 0.0 else Color("#1a0205"),
 		Color("#d6ff3a") if _ear_twitch > 0.0 else red, 2.4)
 
 	# морда
-	_shape(_poly(PackedVector2Array([Vector2(42, 52), Vector2(65, 76), Vector2(88, 52), Vector2(73, 38), Vector2(57, 38)]), head_bob),
-		Color("#120103"), Color.WHITE if tier >= 4 else red, 2.2)
+	_fill_from(_base_face, head_bob, _fill5, _close5)
+	_shape_buf(_fill5, _close5, Color("#120103"), Color.WHITE if tier >= 4 else red, 2.2)
 
 	# глаза: следят за курсором
 	if sleeping or _blink > 0.0:
@@ -245,7 +318,8 @@ func _draw() -> void:
 		draw_circle(_pt(Vector2(65, 28), head_bob), 2.4, Color("#00e5ff"))
 
 	# носик
-	draw_colored_polygon(_poly(PackedVector2Array([Vector2(61, 63), Vector2(69, 63), Vector2(65, 68)]), head_bob), Color.WHITE)
+	_fill_from(_base_nose, head_bob, _fill3, _close3)
+	draw_colored_polygon(_fill3, Color.WHITE)
 
 	# восклицание при пробуждении
 	if _wake > 0.0:

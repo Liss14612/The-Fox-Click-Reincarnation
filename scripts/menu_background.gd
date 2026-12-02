@@ -21,7 +21,6 @@ var _seal_c: Vector2 = Vector2.ZERO
 var _seal_r: float = 146.0
 var _fox_c: Vector2 = Vector2.ZERO
 var _fox_h: Vector2 = Vector2(100.0, 135.0)
-var _ui_rect: Rect2 = Rect2()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -79,12 +78,11 @@ func set_calm(on: bool) -> void:
 
 ## Реальная геометрия меню в ГЛОБАЛЬНЫХ координатах (пиксели):
 ## центр и радиус печати, центр и полуразмеры лиса, прямоугольник левой колонки UI.
-func set_layout(seal_center: Vector2, seal_radius: float, fox_center: Vector2, fox_half: Vector2, ui_rect: Rect2) -> void:
+func set_layout(seal_center: Vector2, seal_radius: float, fox_center: Vector2, fox_half: Vector2, _ui_rect: Rect2 = Rect2()) -> void:
 	_seal_c = seal_center
 	_seal_r = maxf(seal_radius, 1.0)
 	_fox_c = fox_center
 	_fox_h = Vector2(maxf(fox_half.x, 1.0), maxf(fox_half.y, 1.0))
-	_ui_rect = ui_rect
 	_has_layout = true
 	_push_layout()
 
@@ -139,6 +137,3 @@ func _push_layout() -> void:
 	_mat.set_shader_parameter("fox_pos", (_fox_c - origin) / size)
 	_mat.set_shader_parameter("seal_radius", _seal_r)
 	_mat.set_shader_parameter("fox_half", _fox_h)
-	var tl: Vector2 = (_ui_rect.position - origin) / size
-	var br: Vector2 = (_ui_rect.end - origin) / size
-	_mat.set_shader_parameter("ui_rect", Vector4(tl.x, tl.y, br.x, br.y))

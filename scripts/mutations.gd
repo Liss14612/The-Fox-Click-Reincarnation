@@ -18,9 +18,7 @@ const POOL: Dictionary = {
 var active: Array[String] = []
 
 func _ready() -> void:
-	if GameState.has_signal("phase_reached"):
-		GameState.phase_reached.connect(func(_new_phase: int) -> void: offer())
-	elif GameState.has_signal("phase_changed"):
+	if GameState.has_signal("phase_changed"):
 		GameState.phase_changed.connect(func(_new_phase: int) -> void: offer())
 
 func offer() -> void:

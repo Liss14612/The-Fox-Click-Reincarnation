@@ -120,13 +120,19 @@ func _ready() -> void:
 	_build_tick_player()
 
 	resized.connect(_layout)
-	FoxSettings.reduce_noise_changed.connect(func(_on: bool) -> void: _apply_calm())
+	if not FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.connect(_on_reduce_noise_changed)
 	_layout()
 	_apply_calm()
 	_begin()
 
 func _exit_tree() -> void:
+	if FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
+		FoxSettings.reduce_noise_changed.disconnect(_on_reduce_noise_changed)
 	_kill_all_tweens()
+
+func _on_reduce_noise_changed(_on: bool) -> void:
+	_apply_calm()
 
 func _kill_all_tweens() -> void:
 	for tw: Tween in [_intro_tw, _panel_tw, _gift_tw, _light_tw, _pulse_tw, _leave_tw]:
@@ -266,6 +272,7 @@ func _build_fade() -> void:
 
 func _build_tick_player() -> void:
 	_tick_player = AudioStreamPlayer.new()
+	_tick_player.bus = "SFX"
 	add_child(_tick_player)
 	if ResourceLoader.exists(TYPE_SFX_PATH):
 		var s: Resource = load(TYPE_SFX_PATH)

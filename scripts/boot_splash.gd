@@ -34,7 +34,7 @@ const TXT := Color("#ecd9dc")
 var _face: FoxFacePainter = FoxFacePainter.new()
 var _studio_emblem: Control
 var _stage: int = 0
-var _holding: bool = false
+var _hold_count: int = 0
 var _hold: float = 0.0
 var _warn_time: float = 0.0
 var _glitch_off: Vector2 = Vector2.ZERO
@@ -74,7 +74,7 @@ func _ready() -> void:
 		controls_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	if esc_txt != null:
-		esc_txt.text = "Снижение шума доступно\nв настройках"
+		esc_txt.text = "Esc — пауза и настройки\n(снижение шума и громкость)"
 		esc_txt.add_theme_color_override("font_color", TXT)
 		esc_txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		esc_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -311,7 +311,7 @@ func _process(delta: float) -> void:
 			_glitch_off = Vector2.ZERO
 	elif _stage == 1:
 		_warn_time += delta
-		if _holding:
+		if _hold_count > 0:
 			_hold += delta
 		else:
 			_hold = maxf(0.0, _hold - delta * 2.0)
@@ -325,6 +325,7 @@ func _start_warning() -> void:
 	if _leaving:
 		return
 	_stage = 1
+	_hold_count = 0
 	_warn_time = 0.0
 	_hold = 0.0
 	if hold_bar != null:
@@ -401,16 +402,16 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey or event is InputEventMouseButton or event is InputEventJoypadButton:
 		if event.is_pressed() and not event.is_echo():
-			_holding = true
+			_hold_count += 1
 		elif event.is_released():
-			_holding = false
+			_hold_count = maxi(0, _hold_count - 1)
 
 
 func _leave() -> void:
 	if _leaving:
 		return
 	_leaving = true
-	_holding = false
+	_hold_count = 0
 	set_process(false)
 	set_process_input(false)
 	if fade != null:

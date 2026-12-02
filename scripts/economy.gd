@@ -73,20 +73,69 @@ static func b_cost_n(s: Variant, idx: int, owned: int, n: int) -> float:
 		return b_cost(s, idx, owned) * float(n)
 	return b_cost(s, idx, owned) * (pow(g, float(n)) - 1.0) / (g - 1.0)
 
-static func max_affordable(s: Variant, idx: int, owned: int, coins_val: float) -> int:
-	if s == null:
-		return 0
-	var first: float = b_cost(s, idx, owned)
-	if coins_val < first or first <= 0.0:
-		return 0
+static func b_cost_bn(s: Variant, idx: int, owned: int) -> BigNum:
+	if s == null or idx < 0 or idx >= GameData.BUILDINGS.size():
+		return BigNum.zero()
+	var base: float = float(GameData.BUILDINGS[idx]["base"])
+	return BigNum.pow_float(growth(s), float(owned)).mul_float(base * cost_mul(s))
+
+static func b_cost_n_bn(s: Variant, idx: int, owned: int, n: int) -> BigNum:
+	if s == null or n <= 0:
+		return BigNum.zero()
+	var first: BigNum = b_cost_bn(s, idx, owned)
+	if n == 1:
+		return first
 	var g: float = growth(s)
 	if absf(g - 1.0) < 1e-9:
-		return maxi(0, int(floor(coins_val / first)))
-	var n: int = int(floor(log(coins_val * (g - 1.0) / first + 1.0) / log(g)))
-	while n > 0 and b_cost_n(s, idx, owned, n) > coins_val:
+		return first.mul_float(float(n))
+	var g_pow_n: BigNum = BigNum.pow_float(g, float(n))
+	var factor: BigNum = g_pow_n.sub(BigNum.one()).div(BigNum.from_float(g - 1.0))
+	return first.mul(factor)
+
+static func max_affordable(s: Variant, idx: int, owned: int, coins_val: Variant) -> int:
+	if s == null or idx < 0 or idx >= GameData.BUILDINGS.size() or coins_val == null:
+		return 0
+	var coins_bn: BigNum
+	if coins_val is BigNum:
+		coins_bn = coins_val as BigNum
+	elif coins_val is float or coins_val is int:
+		var cf: float = float(coins_val)
+		if is_nan(cf) or is_inf(cf) or cf <= 0.0:
+			return 0
+		coins_bn = BigNum.from_float(cf)
+	else:
+		return 0
+	if is_nan(coins_bn.mantissa) or is_inf(coins_bn.mantissa) or coins_bn.mantissa <= 0.0 or coins_bn.exponent >= 999999999:
+		return 0
+	var first_bn: BigNum = b_cost_bn(s, idx, owned)
+	if is_nan(first_bn.mantissa) or first_bn.mantissa <= 0.0 or not coins_bn.gte(first_bn):
+		return 0
+	const MAX_BUY_CAP := 1000000000
+	const MAX_REFINE_ITERS := 64
+	var g: float = growth(s)
+	if absf(g - 1.0) < 1e-9:
+		var ratio_bn: BigNum = coins_bn.div(first_bn)
+		if ratio_bn.exponent >= 9:
+			return MAX_BUY_CAP
+		return clampi(int(floor(ratio_bn.to_float())), 0, MAX_BUY_CAP)
+	var x_bn: BigNum = coins_bn.mul_float(g - 1.0).div(first_bn)
+	var target_bn: BigNum = x_bn.add(BigNum.one())
+	var log10_target: float = target_bn.log10_val()
+	var log10_g: float = log(g) / log(10.0)
+	if is_nan(log10_target) or is_inf(log10_target) or log10_g <= 0.0:
+		return 0
+	var est_f: float = floor(log10_target / log10_g)
+	if is_nan(est_f) or est_f < 0.0:
+		return 0
+	var n: int = clampi(int(minf(est_f, float(MAX_BUY_CAP))), 0, MAX_BUY_CAP)
+	var iters: int = 0
+	while n > 0 and iters < MAX_REFINE_ITERS and not coins_bn.gte(b_cost_n_bn(s, idx, owned, n)):
 		n -= 1
-	while b_cost_n(s, idx, owned, n + 1) <= coins_val:
+		iters += 1
+	iters = 0
+	while n < MAX_BUY_CAP and iters < MAX_REFINE_ITERS and coins_bn.gte(b_cost_n_bn(s, idx, owned, n + 1)):
 		n += 1
+		iters += 1
 	return maxi(0, n)
 
 static func up_cost(s: Variant, idx: int, th: int) -> float:
@@ -242,20 +291,3 @@ static func can_reincarnate(s: Variant) -> bool:
 	if float(s.fx.get("void_lock", 0.0)) > 0.0:
 		return false
 	return new_shards(s) >= min_new_shards(s)
-
-static func format_num(val: float) -> String:
-	if is_inf(val):
-		return "∞"
-	if val < 1000.0:
-		if val < 10.0:
-			return str(snappedf(val, 0.01))
-		if val < 100.0:
-			return str(snappedf(val, 0.1))
-		return str(int(floor(val)))
-	var suffixes: Array[String] = ["", "тыс", "млн", "млрд", "трлн", "квдрлн", "квинтлн", "секстлн", "септлн", "октлн", "нонлн", "децлн"]
-	var idx: int = int(floor(log(val) / log(1000.0)))
-	if idx >= suffixes.size():
-		return "%.2e" % val
-	var scaled: float = val / pow(1000.0, float(idx))
-	var fmt_val: String = "%.2f" % scaled if scaled < 10.0 else ("%.1f" % scaled if scaled < 100.0 else "%.0f" % scaled)
-	return "%s %s" % [fmt_val, suffixes[idx]]

@@ -1,6 +1,7 @@
 extends Node
 
 signal state_changed
+signal upgrades_changed
 signal phase_changed(new_phase: int)
 signal phase_completed(finished_phase: int, elapsed_sec: float)
 signal reincarnated(new_shards: int)
@@ -99,7 +100,7 @@ func reset_run_data() -> void:
 	_stall_cd = 2.0
 	_stall_offered = false
 
-func _reset_all_state() -> void:
+func reset_all_state() -> void:
 	life_earned = BigNum.zero()
 	max_coins = BigNum.zero()
 	shards = 0
@@ -112,6 +113,9 @@ func _reset_all_state() -> void:
 	last_phase = 1
 	buy_amt = "1"
 	reset_run_data()
+
+func _reset_all_state() -> void:
+	reset_all_state()
 
 func is_buff_active() -> bool:
 	if float(fx.get("myc", 0.0)) > 0.0:
@@ -230,14 +234,14 @@ func amt_for(i: int) -> int:
 	if i < 0 or i >= b.size():
 		return 1
 	if buy_amt == "max":
-		return maxi(1, Economy.max_affordable(self, i, b[i], coins.to_float()))
+		return maxi(1, Economy.max_affordable(self, i, b[i], coins))
 	return maxi(1, int(buy_amt))
 
 func buy_building(i: int, count: int = -1) -> bool:
 	if i < 0 or i >= b.size():
 		return false
 	var n: int = amt_for(i) if count <= 0 else count
-	var cost: BigNum = BigNum.from_float(Economy.b_cost_n(self, i, b[i], n))
+	var cost: BigNum = Economy.b_cost_n_bn(self, i, b[i], n)
 	if not coins.gte(cost):
 		Audio.play_sfx("error")
 		return false
@@ -250,6 +254,7 @@ func buy_building(i: int, count: int = -1) -> bool:
 		Achievements.try_unlock_by_key("singularity")
 	Audio.play_sfx("buy")
 	Fox.on_activity()
+	upgrades_changed.emit()
 	state_changed.emit()
 	return true
 
@@ -310,6 +315,7 @@ func buy_upgrade(up: Dictionary) -> bool:
 	_stall_offered = false
 	Audio.play_sfx("buy")
 	Fox.on_activity()
+	upgrades_changed.emit()
 	state_changed.emit()
 	return true
 
@@ -385,6 +391,7 @@ func apply_deal(deal: Dictionary) -> void:
 				if b[i] > 0:
 					b[i] = maxi(0, b[i] - maxi(1, int(floor(float(b[i]) * 0.2))))
 					break
+			upgrades_changed.emit()
 		"greed":
 			fx["greed"] = 360.0
 		"spam":
@@ -425,6 +432,7 @@ func reincarnate() -> bool:
 	reincarnated.emit(gained_shards)
 	phase_changed.emit(1)
 	screen_flash_requested.emit(1.0, true)
+	upgrades_changed.emit()
 	state_changed.emit()
 	save_game()
 	return true
@@ -483,20 +491,29 @@ func step(dt: float) -> void:
 	state_changed.emit()
 
 func debug_set_phase(p: int) -> void:
-	var idx: int = clampi(p, 1, GameData.PHASES.size()) - 1
+	var target_p: int = clampi(p, 1, GameData.PHASES.size())
+	var cur_p: int = Economy.phase_of(self)
+	var idx: int = target_p - 1
 	var edge: float = float(GameData.PHASES[idx]["edge"])
 	var val: BigNum = BigNum.from_float(0.0 if edge == 0.0 else edge * 1.001 + 10.0)
-	run_earned = val.copy()
-	if not coins.gte(val):
+	if target_p < cur_p:
+		for i: int in range(b.size()):
+			b[i] = 0
 		coins = val.copy()
-	if not life_earned.gte(val):
-		life_earned = val.copy()
-	last_phase = p
+		run_earned = val.copy()
+	else:
+		run_earned = val.copy()
+		if not coins.gte(val):
+			coins = val.copy()
+		if not life_earned.gte(val):
+			life_earned = val.copy()
+	last_phase = target_p
 	phase_time = 0.0
 	var pdata: Dictionary = GameData.PHASES[idx]
 	voice_logged.emit(str(pdata.get("log", "")))
-	phase_changed.emit(p)
+	phase_changed.emit(target_p)
 	screen_flash_requested.emit(0.8, true)
+	upgrades_changed.emit()
 	state_changed.emit()
 
 func save_game() -> void:
