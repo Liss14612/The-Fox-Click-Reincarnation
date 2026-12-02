@@ -13,18 +13,8 @@ const TOTAL_DRAWER_W := DRAWER_PANEL_W + HANDLE_W
 const CRT_SHADER_PATH := "res://shaders/fox_crt.gdshader"
 
 const FALLBACK_DEALS: Array[Dictionary] = [
-	{
-		"name": "Сделка Жадности",
-		"rew": "×3 к доходу (12с)",
-		"cur": "-50% к доходу после отката (10с)",
-		"fx": { "greed": 12.0 }
-	},
-	{
-		"name": "Разгон Буфера",
-		"rew": "×4 к доходу (10с)",
-		"cur": "Агония системы после спада",
-		"fx": { "over": 10.0 }
-	}
+	{ "id": "greed", "name": "Сделка Жадности", "rew": "×3 к доходу на 6 мин.", "cur": "Все числа и цены заменены на ERR_0x00." },
+	{ "id": "over",  "name": "Разгон Буфера",   "rew": "×4 к пассивному доходу на 4 мин.", "cur": "Экран переходит в жёсткий 1-битный ч/б режим." }
 ]
 
 var sb_btn_normal: StyleBoxFlat
@@ -42,6 +32,7 @@ var vfx: VfxLayer
 var crt_mat: ShaderMaterial
 var sigil_btn: CoreSigilButton
 var fox_pet: FoxPetActor
+var core_arch: CoreArchitectureView
 
 var left_drawer: HBoxContainer
 var right_drawer: HBoxContainer
@@ -55,7 +46,6 @@ var right_grace: float = 0.0
 var coins_lbl: Label
 var cps_lbl: Label
 var phase_lbl: Label
-var ghost_lbl: Label
 var voice_lbl: Label
 var sigil_lbl: Label
 var combo_lbl: Label
@@ -69,16 +59,13 @@ var _autoclick_cd: float = 0.0
 var sound_btn: Button
 var mute_fox_btn: Button
 
-var buy_amt: String = "1"
-
-# --- Печатная машинка для реплик Fox OS ---
 var _typewriter_busy: bool = false
 var _typewriter_full: String = ""
 var _typewriter_pos: int = 0
 var _typewriter_timer: Timer
 
-# --- Отслеживание смены фазы (атмосфера + эволюция Лиса) ---
 var _last_phase: int = -1
+var _core_sync_accum: float = 0.0
 
 var shop_list: VBoxContainer
 var shop_rows: Array[Dictionary] = []
@@ -87,9 +74,7 @@ var fake_timer: float = 16.0
 
 var ups_box: VBoxContainer
 var amt_btns: Dictionary = {}
-var last_up_sig: String = ""
 
-# Модальные окна
 var deal_overlay: ColorRect
 var deal_name_lbl: Label
 var deal_rew_lbl: Label
@@ -116,46 +101,12 @@ func _bg_color_for_phase(phase: int) -> Color:
 	var t: float = clampf(float(phase - 1) / float(max_p), 0.0, 1.0)
 	return Color("#030102").lerp(Color("#120206"), t)
 
-func _get_effective_cps_bn() -> BigNum:
-	var res: Variant = Economy.cps(GameState, _is_buff_active())
-	if res is BigNum:
-		return res
-	var f: float = float(res)
-	if is_nan(f) or is_inf(f) or f <= 0.0:
-		return BigNum.new(0.0, 0)
-	return BigNum.new(f, 0)
-
-func _is_buff_active() -> bool:
-	return float(GameState.fx.get("buffer_overflow", 0.0)) > 0.0 or float(GameState.fx.get("over", 0.0)) > 0.0
-
-func _amt_for(idx: int) -> int:
-	if buy_amt == "1":
-		return 1
-	if buy_amt == "10":
-		return 10
-	var owned: int = int(GameState.b[idx])
-	var coins_f: float = GameState.coins.to_float() if GameState.coins != null else 0.0
-	var max_n: int = int(Economy.max_affordable(GameState, idx, owned, coins_f))
-	return maxi(1, max_n)
-
-func _get_building_cost_bn(idx: int, count: int) -> BigNum:
-	var owned: int = int(GameState.b[idx])
-	var res: Variant = Economy.b_cost_n(GameState, idx, owned, count)
-	if res is BigNum:
-		return res
-	var f: float = float(res)
-	if is_nan(f) or is_inf(f) or f <= 0.0:
-		return BigNum.new(0.0, 0)
-	return BigNum.new(f, 0)
-
 func _can_afford_bn(cost: BigNum) -> bool:
 	if cost == null:
 		return true
 	if GameState.coins == null:
 		return false
-	if GameState.has_method("_bn_cmp"):
-		return int(GameState._bn_cmp(GameState.coins, cost)) >= 0
-	return GameState.coins.to_float() >= cost.to_float()
+	return GameState.coins.gte(cost)
 
 func _ready() -> void:
 	_init_shared_styles()
@@ -165,24 +116,25 @@ func _ready() -> void:
 	_build_pause_overlay()
 
 	GameState.state_changed.connect(_refresh_ui)
-	if GameState.has_signal("voice_logged"):
-		GameState.voice_logged.connect(func(txt: String) -> void:
-			_type_voice("> Fox OS: " + txt)
-		)
-	if GameState.has_signal("deal_requested"):
-		GameState.deal_requested.connect(_open_deal)
-	if GameState.has_signal("glitch_spawn_requested"):
-		GameState.glitch_spawn_requested.connect(func(cnt: int) -> void:
-			if vfx != null and is_instance_valid(vfx):
-				for _i in range(cnt):
-					vfx.spawn_glitch_artifact()
-		)
-	if GameState.has_signal("screen_flash_requested"):
-		GameState.screen_flash_requested.connect(func(intensity: float, shake: bool) -> void:
-			flash_red_val = maxf(flash_red_val, intensity)
-			if shake:
-				shake_time = 0.32
-		)
+	GameState.phase_changed.connect(_on_phase_changed_to)
+	GameState.reincarnated.connect(func(new_shards: int) -> void:
+		if vfx != null and is_instance_valid(vfx):
+			vfx.spawn_floating_text(get_viewport_rect().get_center(), "РЕИНКАРНАЦИЯ +%d" % new_shards, Color("#00e5ff"), 1.35)
+	)
+	GameState.voice_logged.connect(func(txt: String) -> void:
+		_type_voice("> Fox OS: " + txt)
+	)
+	GameState.deal_requested.connect(_open_deal)
+	GameState.glitch_spawn_requested.connect(func(cnt: int) -> void:
+		if vfx != null and is_instance_valid(vfx):
+			for _i: int in range(cnt):
+				vfx.spawn_glitch_artifact()
+	)
+	GameState.screen_flash_requested.connect(func(intensity: float, shake: bool) -> void:
+		flash_red_val = maxf(flash_red_val, intensity)
+		if shake:
+			shake_time = 0.32
+	)
 
 	Mutations.choices_offered.connect(_open_mutations_modal)
 	Achievements.unlocked_new.connect(func(_id: int, path: String, _lore: String) -> void:
@@ -195,21 +147,25 @@ func _ready() -> void:
 	tick_timer.wait_time = 0.1
 	tick_timer.autostart = true
 	tick_timer.timeout.connect(func() -> void:
-		if not GameState.has_method("_process"):
-			GameState.run_sec += 0.1
-			GameState.total_play_sec += 0.1
+		if is_inside_tree():
+			GameState.step(0.1)
 	)
 	add_child(tick_timer)
 
 	var save_timer := Timer.new()
 	save_timer.wait_time = 5.0
 	save_timer.autostart = true
-	save_timer.timeout.connect(GameState.save_game)
+	save_timer.timeout.connect(func() -> void:
+		if is_inside_tree():
+			GameState.save_game()
+	)
 	add_child(save_timer)
 
 	_last_phase = Economy.phase_of(GameState)
-	if bg_rect != null:
+	if bg_rect != null and is_instance_valid(bg_rect):
 		bg_rect.color = _bg_color_for_phase(_last_phase)
+	if fox_pet != null and is_instance_valid(fox_pet):
+		fox_pet.evolve(Economy.tier_of(_last_phase))
 
 	_type_voice("> Fox OS: Заработай. Возвысься. Стань мной.")
 	_refresh_ui()
@@ -219,6 +175,8 @@ func _exit_tree() -> void:
 		vfx.clear_glitches()
 
 func _input(event: InputEvent) -> void:
+	if not is_inside_tree():
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F12:
 			debug_overlay.visible = not debug_overlay.visible
@@ -234,10 +192,17 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
+	if not is_inside_tree():
+		return
 	var cur_ph: int = Economy.phase_of(GameState)
 	if cur_ph != _last_phase:
 		_on_phase_changed(_last_phase, cur_ph)
 		_last_phase = cur_ph
+
+	_core_sync_accum += delta
+	if _core_sync_accum >= 0.12:
+		_core_sync_accum = 0.0
+		_sync_core_architecture()
 
 	var now: float = Time.get_unix_time_from_system()
 	while not recent_clicks.is_empty() and now - recent_clicks[0] > 1.0:
@@ -295,28 +260,29 @@ func _process(delta: float) -> void:
 		crt_mat.set_shader_parameter("bw_mode", 1.0 if float(GameState.fx.get("over", 0.0)) > 0.0 else 0.0)
 		crt_mat.set_shader_parameter("flash_red", flash_red_val * 0.5)
 
-# ---------------------------------------------------------------- ПЕРЕХОД ФАЗЫ
+func _on_phase_changed_to(new_ph: int) -> void:
+	var prev_ph: int = _last_phase if _last_phase > 0 else 1
+	_on_phase_changed(prev_ph, new_ph)
+	_last_phase = new_ph
 
 func _on_phase_changed(old_ph: int, new_ph: int) -> void:
 	var old_tier: int = Economy.tier_of(old_ph) if old_ph > 0 else 1
 	var new_tier: int = Economy.tier_of(new_ph)
 
-	if fox_pet != null:
+	if fox_pet != null and is_instance_valid(fox_pet):
 		fox_pet.evolve(new_tier)
 
-	if bg_rect != null:
-		var bg_tw := create_tween()
+	if bg_rect != null and is_instance_valid(bg_rect) and is_inside_tree():
+		var bg_tw: Tween = create_tween()
 		bg_tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 		bg_tw.tween_property(bg_rect, "color", _bg_color_for_phase(new_ph), 0.9)
 
 	var p_idx: int = clampi(new_ph - 1, 0, GameData.PHASES.size() - 1)
-	var phase_name: String = String(GameData.PHASES[p_idx]["name"]).to_upper()
+	var phase_name: String = str(GameData.PHASES[p_idx]["name"]).to_upper()
 	if new_tier > old_tier:
 		_type_voice("> Fox OS: ФАЗА %d // %s. Тир Лиса повышен до %d. Метки переписаны." % [new_ph, phase_name, new_tier])
 	else:
 		_type_voice("> Fox OS: ФАЗА %d // %s. Глубина растёт." % [new_ph, phase_name])
-
-# ---------------------------------------------------------------- ПЕЧАТНАЯ МАШИНКА (Fox OS)
 
 func _type_voice(text: String) -> void:
 	_typewriter_full = text
@@ -331,8 +297,8 @@ func _type_voice(text: String) -> void:
 	_typewriter_timer.start()
 
 func _type_voice_tick() -> void:
-	if not _typewriter_busy:
-		if _typewriter_timer != null:
+	if not is_inside_tree() or not _typewriter_busy:
+		if _typewriter_timer != null and is_instance_valid(_typewriter_timer):
 			_typewriter_timer.stop()
 		return
 	_typewriter_pos += 1
@@ -340,8 +306,6 @@ func _type_voice_tick() -> void:
 	if _typewriter_pos >= _typewriter_full.length():
 		_typewriter_timer.stop()
 		_typewriter_busy = false
-
-# ---------------------------------------------------------------- DRAWERS
 
 func _update_drawers(delta: float) -> void:
 	var modal_busy: bool = (
@@ -399,7 +363,7 @@ func _build_drawer_handle(vertical_title: String, is_left: bool) -> PanelContain
 	var handle := PanelContainer.new()
 	handle.custom_minimum_size = Vector2(HANDLE_W, 0)
 	handle.mouse_filter = Control.MOUSE_FILTER_PASS
-	var hs := FoxTheme.panel_style(Color("#c0392b"), Color("#120306"), 2)
+	var hs: StyleBox = FoxTheme.panel_style(Color("#c0392b"), Color("#120306"), 2)
 	hs.content_margin_left = 4
 	hs.content_margin_right = 4
 	handle.add_theme_stylebox_override("panel", hs)
@@ -451,7 +415,6 @@ func _build_ui() -> void:
 	ui_root.add_theme_constant_override("separation", 6)
 	ui_layer.add_child(ui_root)
 
-	# Шапка
 	var hdr := PanelContainer.new()
 	hdr.add_theme_stylebox_override("panel", FoxTheme.panel_style(Color("#c0392b"), Color("#0c0204"), 2))
 	ui_root.add_child(hdr)
@@ -473,7 +436,7 @@ func _build_ui() -> void:
 	hdr_hbox.add_child(ach_btn)
 
 	sound_btn = Button.new()
-	sound_btn.text = "[ЗВУК: ВКЛ]"
+	sound_btn.text = "[ЗВУК: ВКЛ]" if Audio.sound_on else "[ЗВУК: ВЫКЛ]"
 	_style_button(sound_btn)
 	sound_btn.pressed.connect(func() -> void:
 		Audio.set_sound(not Audio.sound_on)
@@ -482,7 +445,7 @@ func _build_ui() -> void:
 	hdr_hbox.add_child(sound_btn)
 
 	mute_fox_btn = Button.new()
-	mute_fox_btn.text = "[ЛИС: ГОВОРИТ]"
+	mute_fox_btn.text = "[ЛИС: МОЛЧИТ]" if Fox.muted else "[ЛИС: ГОВОРИТ]"
 	_style_button(mute_fox_btn)
 	mute_fox_btn.pressed.connect(func() -> void:
 		Fox.set_muted(not Fox.muted)
@@ -506,7 +469,6 @@ func _build_ui() -> void:
 	menu_btn.pressed.connect(func() -> void: _set_paused(true))
 	hdr_hbox.add_child(menu_btn)
 
-	# Строка голоса Fox OS
 	var voice_panel := PanelContainer.new()
 	voice_panel.add_theme_stylebox_override("panel", FoxTheme.panel_style(Color("#4a0e16"), Color("#090204"), 2))
 	ui_root.add_child(voice_panel)
@@ -516,14 +478,12 @@ func _build_ui() -> void:
 	voice_lbl.add_theme_color_override("font_color", Color("#ff1e38"))
 	voice_panel.add_child(voice_lbl)
 
-	# Рабочая зона
 	var workspace := Control.new()
 	workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.clip_contents = true
 	workspace.mouse_filter = Control.MOUSE_FILTER_PASS
 	ui_root.add_child(workspace)
 
-	# Центральная арена
 	var center_panel := PanelContainer.new()
 	center_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	center_panel.offset_left = HANDLE_W + 6.0
@@ -533,7 +493,7 @@ func _build_ui() -> void:
 	workspace.add_child(center_panel)
 
 	var center_vbox := VBoxContainer.new()
-	center_vbox.add_theme_constant_override("separation", 8)
+	center_vbox.add_theme_constant_override("separation", 6)
 	center_panel.add_child(center_vbox)
 
 	var top_bar := HBoxContainer.new()
@@ -549,7 +509,7 @@ func _build_ui() -> void:
 
 	coins_lbl = Label.new()
 	coins_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	coins_lbl.add_theme_font_size_override("font_size", 46)
+	coins_lbl.add_theme_font_size_override("font_size", 42)
 	coins_lbl.add_theme_color_override("font_color", Color("#ff1e38"))
 	center_vbox.add_child(coins_lbl)
 
@@ -565,26 +525,25 @@ func _build_ui() -> void:
 	sigil_btn = CoreSigilButton.new()
 	sigil_btn.clicked.connect(func(gpos: Vector2) -> void:
 		recent_clicks.append(Time.get_unix_time_from_system())
-		var before_coins: float = GameState.coins.to_float() if GameState.coins != null else 0.0
-		var gained_f: float = float(GameState.register_click(true))
-		var after_coins: float = GameState.coins.to_float() if GameState.coins != null else gained_f
-		var actual_f: float = maxf(gained_f, after_coins - before_coins)
-		var gain := BigNum.new(actual_f, 0)
-		var crit_chance: float = minf(0.75, float(GameState.perks.get("crit_chance", 0.0)))
-		var is_crit: bool = crit_chance > 0.0 and randf() < crit_chance
-		var crit_mult: float = 5.0 + float(GameState.perks.get("crit_mult_add", 0.0))
+		var click_res: Dictionary = GameState.do_click(true)
+		var gain: BigNum = click_res.get("gain", BigNum.zero())
+		var is_crit: bool = bool(click_res.get("is_crit", false))
+		var crit_mult: float = float(click_res.get("crit_mult", 1.0))
 
 		sigil_btn.trigger_hit_vfx(is_crit)
-		if fox_pet:
+		if fox_pet != null and is_instance_valid(fox_pet):
 			fox_pet.react(is_crit)
-		if FoxSettings.button_bounce:
+		if FoxSettings.button_bounce and is_inside_tree():
 			sigil_btn.pivot_offset = sigil_btn.size * 0.5
-			var bt := create_tween()
+			var bt: Tween = create_tween()
 			bt.tween_property(sigil_btn, "scale", Vector2(0.94, 0.94), 0.04)
 			bt.tween_property(sigil_btn, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		var greed: bool = float(GameState.fx.get("greed", 0.0)) > 0.0
-		var txt: String = ("КРИТ ×%.0f! +%s" % [crit_mult, "ERR_0x00" if greed else gain.format_ru()]) if is_crit else ("+%s" % ("ERR_0x00" if greed else gain.format_ru()))
-		vfx.spawn_floating_text(gpos, txt, Color("#d6ff3a") if is_crit else Color("#ff1e38"), 1.25 if is_crit else 1.0)
+		var amount_str: String = "ERR_0x00" if greed else gain.format_ru()
+		var txt: String = ("КРИТ ×%.0f! +%s" % [crit_mult, amount_str]) if is_crit else ("+%s" % amount_str)
+		if vfx != null and is_instance_valid(vfx):
+			vfx.spawn_floating_text(gpos, txt, Color("#d6ff3a") if is_crit else Color("#ff1e38"), 1.25 if is_crit else 1.0)
+		_sync_core_architecture()
 	)
 	btn_center.add_child(sigil_btn)
 
@@ -593,13 +552,19 @@ func _build_ui() -> void:
 	fx_lbl.add_theme_color_override("font_color", Color("#39ff88"))
 	center_vbox.add_child(fx_lbl)
 
-	# Отступ снизу под прогулки геометрического Лиса
+	# Архитектура ядра (12 модулей из альфы) в центре под кнопкой
+	var arch_wrap := CenterContainer.new()
+	center_vbox.add_child(arch_wrap)
+
+	core_arch = CoreArchitectureView.new()
+	core_arch.custom_minimum_size = Vector2(460, 152)
+	arch_wrap.add_child(core_arch)
+
 	var fox_spacer := Control.new()
-	fox_spacer.custom_minimum_size = Vector2(0, 74)
+	fox_spacer.custom_minimum_size = Vector2(0, 62)
 	fox_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center_vbox.add_child(fox_spacer)
 
-	# === ЛЕВАЯ ВЫДВИЖНАЯ ШТОРКА: МАГАЗИН ===
 	left_drawer = HBoxContainer.new()
 	left_drawer.anchor_left = 0.0
 	left_drawer.anchor_right = 0.0
@@ -632,7 +597,7 @@ func _build_ui() -> void:
 		ab.text = "МАКС" if mode == "max" else "×" + mode
 		_style_button(ab)
 		ab.pressed.connect(func() -> void:
-			buy_amt = mode
+			GameState.buy_amt = mode
 			_refresh_ui()
 		)
 		amt_row.add_child(ab)
@@ -661,9 +626,11 @@ func _build_ui() -> void:
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_style_button(btn)
 		btn.pressed.connect(func() -> void:
-			var n: int = _amt_for(i)
+			var n: int = GameState.amt_for(i)
 			if GameState.buy_building(i, n):
-				vfx.spawn_purchase_burst(get_global_mouse_position(), "ПОДКЛЮЧЕНО!")
+				if vfx != null and is_instance_valid(vfx):
+					vfx.spawn_purchase_burst(get_global_mouse_position(), "ПОДКЛЮЧЕНО!")
+				_sync_core_architecture()
 		)
 		btn.mouse_entered.connect(func() -> void: _on_shop_btn_hover(btn))
 		btn_holder.add_child(btn)
@@ -677,7 +644,6 @@ func _build_ui() -> void:
 
 	left_drawer.add_child(_build_drawer_handle("М\nА\nГ\nА\nЗ\nИ\nН", true))
 
-	# === ПРАВАЯ ВЫДВИЖНАЯ ШТОРКА: УЛУЧШЕНИЯ ===
 	right_drawer = HBoxContainer.new()
 	right_drawer.anchor_left = 1.0
 	right_drawer.anchor_right = 1.0
@@ -721,6 +687,26 @@ func _build_ui() -> void:
 	_style_progress_bar(phase_bar)
 	right_vbox.add_child(phase_bar)
 
+func _sync_core_architecture() -> void:
+	if core_arch == null or not is_instance_valid(core_arch):
+		return
+	var counts: Array[int] = []
+	var names: Array[String] = []
+	var cps_list: Array[float] = []
+	var gm: float = Economy.global_mult(GameState)
+	var buff_k: float = Economy.buff_mult(GameState) if GameState.is_buff_active() else 1.0
+
+	for i: int in range(GameData.BUILDINGS.size()):
+		var own: int = int(GameState.b[i]) if i < GameState.b.size() else 0
+		var bdata: Dictionary = GameData.BUILDINGS[i]
+		counts.append(own)
+		names.append(str(bdata.get("name", "Модуль %02d" % (i + 1))))
+		var unit_c: float = float(bdata.get("cps", 0.0)) * Economy.b_mult(GameState, i) * gm * buff_k
+		cps_list.append(float(own) * unit_c)
+
+	var total_c: float = GameState.get_effective_cps().to_float() if GameState.get_effective_cps() != null else 0.0
+	core_arch.sync_from_state(counts, names, cps_list, total_c, int(GameState.infection))
+
 func _build_shader_and_vfx() -> void:
 	vfx = VfxLayer.new()
 	add_child(vfx)
@@ -737,7 +723,7 @@ func _build_shader_and_vfx() -> void:
 		push_warning("Main: шейдер CRT не найден по пути %s" % CRT_SHADER_PATH)
 		return
 
-	var res := load(CRT_SHADER_PATH)
+	var res: Resource = load(CRT_SHADER_PATH)
 	if not (res is Shader):
 		push_warning("Main: ресурс %s не является Shader" % CRT_SHADER_PATH)
 		return
@@ -759,7 +745,6 @@ func _build_modals() -> void:
 	modal_layer.layer = 20
 	add_child(modal_layer)
 
-	# 1. Окно Сделки с Дьяволом
 	deal_overlay = ColorRect.new()
 	deal_overlay.color = Color(0.0, 0.0, 0.0, 0.84)
 	deal_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -815,11 +800,7 @@ func _build_modals() -> void:
 	_style_button(yes_btn)
 	yes_btn.pressed.connect(func() -> void:
 		deal_overlay.visible = false
-		var fx_map: Dictionary = current_deal.get("fx", {})
-		for k in fx_map.keys():
-			GameState.fx[String(k)] = float(fx_map[k])
-		GameState.state_changed.emit()
-		_refresh_ui()
+		GameState.apply_deal(current_deal)
 	)
 	btns.add_child(yes_btn)
 
@@ -833,7 +814,6 @@ func _build_modals() -> void:
 	)
 	btns.add_child(no_btn)
 
-	# 3. Окно выбора Мутаций (1 из 3)
 	mut_overlay = ColorRect.new()
 	mut_overlay.color = Color(0.0, 0.0, 0.0, 0.86)
 	mut_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -862,7 +842,6 @@ func _build_modals() -> void:
 	mut_cards_box.add_theme_constant_override("separation", 8)
 	mut_vb.add_child(mut_cards_box)
 
-	# 4. Виртуальная ФС /sys/146/NNN.log
 	logs_overlay = ColorRect.new()
 	logs_overlay.color = Color(0.0, 0.0, 0.0, 0.86)
 	logs_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -912,7 +891,6 @@ func _build_modals() -> void:
 	logs_lore_lbl.add_theme_color_override("font_color", Color("#ecd9dc"))
 	log_vb.add_child(logs_lore_lbl)
 
-	# 5. DEBUG-меню
 	debug_overlay = ColorRect.new()
 	debug_overlay.color = Color(0.0, 0.0, 0.0, 0.82)
 	debug_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -954,17 +932,7 @@ func _build_modals() -> void:
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_button(tb)
 		tb.pressed.connect(func() -> void:
-			var p_idx: int = clampi(p_num - 1, 0, GameData.PHASES.size() - 1)
-			var edge: float = float(GameData.PHASES[p_idx].get("edge", 0.0))
-			GameState.run_earned = BigNum.new(edge, 0)
-			if GameState.coins == null or GameState.coins.to_float() < edge:
-				GameState.coins = BigNum.new(edge, 0)
-			if GameState.life_earned == null or GameState.life_earned.to_float() < edge:
-				GameState.life_earned = BigNum.new(edge, 0)
-			if GameState.has_method("_check_phase_change"):
-				GameState._check_phase_change()
-			GameState.state_changed.emit()
-			_refresh_ui()
+			GameState.debug_set_phase(p_num)
 		)
 		tier_row.add_child(tb)
 
@@ -978,7 +946,6 @@ func _build_modals() -> void:
 	add_money.pressed.connect(func() -> void:
 		GameState.earn(1.0e8)
 		GameState.state_changed.emit()
-		_refresh_ui()
 	)
 	chaos_row.add_child(add_money)
 
@@ -988,7 +955,8 @@ func _build_modals() -> void:
 	_style_button(sp_glitch)
 	sp_glitch.pressed.connect(func() -> void:
 		debug_overlay.visible = false
-		vfx.spawn_glitch_artifact()
+		if vfx != null and is_instance_valid(vfx):
+			vfx.spawn_glitch_artifact()
 	)
 	chaos_row.add_child(sp_glitch)
 
@@ -998,7 +966,7 @@ func _build_modals() -> void:
 	_style_button(sp_deal)
 	sp_deal.pressed.connect(func() -> void:
 		debug_overlay.visible = false
-		var pool: Array = GameState.DEALS if "DEALS" in GameState and not GameState.DEALS.is_empty() else FALLBACK_DEALS
+		var pool: Array = GameState.DEALS if not GameState.DEALS.is_empty() else FALLBACK_DEALS
 		_open_deal(pool[randi() % pool.size()])
 	)
 	chaos_row.add_child(sp_deal)
@@ -1009,41 +977,42 @@ func _build_modals() -> void:
 	_style_button(clr_fx)
 	clr_fx.pressed.connect(func() -> void:
 		GameState.fx.clear()
-		vfx.clear_glitches()
+		if vfx != null and is_instance_valid(vfx):
+			vfx.clear_glitches()
 		GameState.state_changed.emit()
-		_refresh_ui()
 	)
 	chaos_row.add_child(clr_fx)
 
 func _open_mutations_modal(options: Array[String]) -> void:
-	for ch in mut_cards_box.get_children():
+	for ch: Node in mut_cards_box.get_children():
 		ch.queue_free()
 	for id: String in options:
 		var info: Dictionary = Mutations.POOL[id]
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "%s\n%s" % [info["name"], info["desc"]]
+		btn.text = "%s\n%s" % [str(info["name"]), str(info["desc"])]
 		_style_button(btn, true)
 		btn.pressed.connect(func() -> void:
 			Mutations.pick(id)
 			mut_overlay.visible = false
-			vfx.spawn_purchase_burst(Vector2(800, 450), "ШТАММ ВЖИВЛЁН: " + str(info["name"]), true)
+			if vfx != null and is_instance_valid(vfx):
+				vfx.spawn_purchase_burst(Vector2(800, 450), "ШТАММ ВЖИВЛЁН: " + str(info["name"]), true)
 		)
 		mut_cards_box.add_child(btn)
 	mut_overlay.visible = true
 
 func _open_logs_modal() -> void:
-	for ch in logs_list_box.get_children():
+	for ch: Node in logs_list_box.get_children():
 		ch.queue_free()
 	var items: Array = Achievements.listing()
 	for item: Dictionary in items:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "%s  —  %s" % [item["path"], item["title"]]
+		btn.text = "%s  —  %s" % [str(item["path"]), str(item["title"])]
 		_style_button(btn, bool(item["ok"]))
 		btn.disabled = not bool(item["ok"])
 		btn.pressed.connect(func() -> void:
-			logs_lore_lbl.text = "[%s] %s" % [item["path"], item["lore"]]
+			logs_lore_lbl.text = "[%s] %s" % [str(item["path"]), str(item["lore"])]
 		)
 		logs_list_box.add_child(btn)
 	logs_overlay.visible = true
@@ -1063,13 +1032,13 @@ func _open_deal(deal: Dictionary) -> void:
 func _on_shop_btn_hover(btn: Button) -> void:
 	var is_eater: bool = float(GameState.fx.get("eater", 0.0)) > 0.0
 	var cur_ph: int = Economy.phase_of(GameState)
-	if (not is_eater and cur_ph < 8 and not Mutations.has_glitch("dodge_shop")) or btn.has_meta("dodging"):
+	if (not is_eater and cur_ph < 8 and not Mutations.has_glitch("dodge_shop")) or btn.has_meta("dodging") or not is_inside_tree():
 		return
 	var dist: float = 34.0 if is_eater else 22.0
 	var dx: float = randf_range(-dist, dist)
 	var dy: float = randf_range(-8.0, 8.0)
 	btn.set_meta("dodging", true)
-	var tw := create_tween()
+	var tw: Tween = create_tween()
 	tw.tween_property(btn, "offset_left", dx, 0.12)
 	tw.parallel().tween_property(btn, "offset_right", dx, 0.12)
 	tw.parallel().tween_property(btn, "offset_top", dy, 0.12)
@@ -1079,7 +1048,10 @@ func _on_shop_btn_hover(btn: Button) -> void:
 	tw.parallel().tween_property(btn, "offset_right", 0.0, 0.18)
 	tw.parallel().tween_property(btn, "offset_top", 0.0, 0.18)
 	tw.parallel().tween_property(btn, "offset_bottom", 0.0, 0.18)
-	tw.tween_callback(func() -> void: btn.remove_meta("dodging"))
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(btn):
+			btn.remove_meta("dodging")
+	)
 
 func _tick_fake_button(delta: float, cur_ph: int) -> void:
 	if is_instance_valid(fake_row):
@@ -1099,7 +1071,7 @@ func _tick_fake_button(delta: float, cur_ph: int) -> void:
 			var fbtn := Button.new()
 			fbtn.set_anchors_preset(Control.PRESET_FULL_RECT)
 			fbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			fbtn.text = "%s [ERROR 146]  [ВЗЛОМАТЬ]" % [GameData.BUILDINGS[idx]["name"]]
+			fbtn.text = "%s [ERROR 146]  [ВЗЛОМАТЬ]" % [str(GameData.BUILDINGS[idx]["name"])]
 			_style_button(fbtn, true)
 
 			fbtn.pressed.connect(func() -> void:
@@ -1112,22 +1084,25 @@ func _tick_fake_button(delta: float, cur_ph: int) -> void:
 					flash_red_val = 0.4
 					GameState.fx["buffer_overflow"] = 15.0
 					_type_voice("> Fox OS: Переполнение буфера. Доход ускорен.")
-					vfx.spawn_floating_text(get_global_mouse_position(), "БУФЕР ×7 (15с)!", Color("#39ff88"), 1.2)
+					if vfx != null and is_instance_valid(vfx):
+						vfx.spawn_floating_text(get_global_mouse_position(), "БУФЕР ×7 (15с)!", Color("#39ff88"), 1.2)
 				elif roll < 0.85:
 					Audio.play_sfx("win")
 					flash_red_val = 0.6
-					var bonus_f: float = _get_effective_cps_bn().to_float() * 30.0
+					var bonus_f: float = GameState.get_effective_cps().to_float() * 30.0
 					GameState.earn(bonus_f)
 					_type_voice("> Fox OS: Аномальный сектор расшифрован. Пакет данных принят.")
-					vfx.spawn_floating_text(get_global_mouse_position(), "ДАННЫЕ ЗАХВАЧЕНЫ!", Color("#d6ff3a"), 1.2)
+					if vfx != null and is_instance_valid(vfx):
+						vfx.spawn_floating_text(get_global_mouse_position(), "ДАННЫЕ ЗАХВАЧЕНЫ!", Color("#d6ff3a"), 1.2)
 				else:
 					Audio.play_sfx("error")
 					flash_red_val = 0.9
 					var cur_f: float = GameState.coins.to_float() if GameState.coins != null else 0.0
-					GameState.coins = BigNum.new(maxf(0.0, cur_f * 0.95), 0)
+					GameState.coins = BigNum.from_float(maxf(0.0, cur_f * 0.95))
 					GameState.state_changed.emit()
 					_type_voice("> Fox OS: Ошибка доступа. Пакет поврежден, ресурсы сброшены.")
-					vfx.spawn_floating_text(get_global_mouse_position(), "СБОЙ СИСТЕМЫ!", Color("#ff1e38"), 1.3)
+					if vfx != null and is_instance_valid(vfx):
+						vfx.spawn_floating_text(get_global_mouse_position(), "СБОЙ СИСТЕМЫ!", Color("#ff1e38"), 1.3)
 
 				if is_instance_valid(fake_row):
 					fake_row.queue_free()
@@ -1140,6 +1115,8 @@ func _tick_fake_button(delta: float, cur_ph: int) -> void:
 			fake_row = holder
 
 func _refresh_ui() -> void:
+	if not is_inside_tree():
+		return
 	var ph: int = Economy.phase_of(GameState)
 	var p_idx: int = clampi(ph - 1, 0, GameData.PHASES.size() - 1)
 	var tier: int = Economy.tier_of(ph)
@@ -1149,18 +1126,18 @@ func _refresh_ui() -> void:
 
 	sigil_btn.tier = tier
 	if "infection_pct" in sigil_btn:
-		sigil_btn.infection_pct = 0
+		sigil_btn.infection_pct = GameState.infection
 	sigil_lbl.text = SIGIL_TITLES[t_idx]
 	phase_lbl.text = "ФАЗА %d/%d: %s" % [ph, GameData.PHASES.size(), str(GameData.PHASES[p_idx]["name"]).to_upper()]
 	ach_btn.text = "[ ДОСТИЖЕНИЯ: %d/%d ]" % [Achievements.unlocked.size(), Achievements.TOTAL]
 
 	coins_lbl.text = "ERR_0x00" if greed else GameState.coins.format_ru()
-	var total_cps: BigNum = _get_effective_cps_bn()
+	var total_cps: BigNum = GameState.get_effective_cps()
 	cps_lbl.text = "%s / сек  (×%.2f)" % ["ERR_0x00" if greed else total_cps.format_ru(), Economy.global_mult(GameState)]
 
 	var fx_parts: Array[String] = []
-	if _is_buff_active():
-		fx_parts.append("[ПЕРЕПОЛНЕНИЕ БУФЕРА ×7]")
+	if GameState.is_buff_active():
+		fx_parts.append("[БУФЕР ×%.1f]" % Economy.buff_mult(GameState))
 	if not Mutations.active.is_empty():
 		fx_parts.append("[ШТАММОВ: %d/5]" % Mutations.active.size())
 	for k: String in GameState.fx.keys():
@@ -1176,21 +1153,22 @@ func _refresh_ui() -> void:
 
 	for mode: String in amt_btns.keys():
 		var ab: Button = amt_btns[mode]
-		var is_sel: bool = (mode == buy_amt)
+		var is_sel: bool = (mode == GameState.buy_amt)
 		ab.add_theme_stylebox_override("normal", sb_btn_active if is_sel else sb_btn_normal)
 		ab.add_theme_color_override("font_color", Color.BLACK if is_sel else Color("#ff1e38"))
 
 	var gm: float = Economy.global_mult(GameState)
+	var buff_k: float = Economy.buff_mult(GameState) if GameState.is_buff_active() else 1.0
 	for i: int in range(GameData.BUILDINGS.size()):
 		var bdata: Dictionary = GameData.BUILDINGS[i]
-		var n: int = _amt_for(i)
-		var cost: BigNum = _get_building_cost_bn(i, n)
-		var unit_cps := BigNum.new(float(bdata["cps"]) * Economy.b_mult(GameState, i) * gm, 0)
+		var n: int = GameState.amt_for(i)
+		var cost := BigNum.from_float(Economy.b_cost_n(GameState, i, GameState.b[i], n))
+		var unit_cps := BigNum.from_float(float(bdata["cps"]) * Economy.b_mult(GameState, i) * gm * buff_k)
 		var row: Dictionary = shop_rows[i]
 		var btn: Button = row["btn"]
 		var meta: Label = row["meta"]
 		var owned: int = int(GameState.b[i])
-		btn.text = "%s   [×%d]" % [bdata["name"], owned]
+		btn.text = "%s   [×%d]" % [str(bdata["name"]), owned]
 		btn.disabled = not _can_afford_bn(cost)
 		var cost_str: String = "ERR_0x00" if greed else ("0x" + String.num_int64(int(cost.to_float()), 16) if (bin_shop and cost.exponent < 9) else cost.format_ru())
 		meta.text = "Цена%s: %s · +%s/с" % [
@@ -1199,10 +1177,31 @@ func _refresh_ui() -> void:
 			"ERR_0x00" if greed else unit_cps.format_ru()
 		]
 
-	for child in ups_box.get_children():
+	for child: Node in ups_box.get_children():
 		child.queue_free()
 
-# ---------------------------------------------------------------- ПАУЗА / ВЫХОД В МЕНЮ
+	var void_locked: bool = float(GameState.fx.get("void_lock", 0.0)) > 0.0
+	var avail_ups: Array[Dictionary] = GameState.get_available_upgrades()
+	for up: Dictionary in avail_ups:
+		var u_cost: BigNum = up.get("cost", BigNum.zero())
+		var u_btn := Button.new()
+		u_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		u_btn.text = "%s (%s)\n%s" % [
+			str(up.get("label", "")),
+			"ERR_0x00" if greed else u_cost.format_ru(),
+			str(up.get("desc", ""))
+		]
+		_style_button(u_btn)
+		u_btn.disabled = void_locked or not _can_afford_bn(u_cost)
+		u_btn.pressed.connect(func() -> void:
+			if GameState.buy_upgrade(up):
+				if vfx != null and is_instance_valid(vfx):
+					vfx.spawn_purchase_burst(get_global_mouse_position(), "УЛУЧШЕНО!")
+				_sync_core_architecture()
+		)
+		ups_box.add_child(u_btn)
+
+	_sync_core_architecture()
 
 func _build_pause_overlay() -> void:
 	var layer := CanvasLayer.new()
@@ -1254,12 +1253,14 @@ func _build_pause_overlay() -> void:
 
 func _set_paused(on: bool) -> void:
 	pause_overlay.visible = on
-	tick_timer.paused = on
-	if _typewriter_timer != null:
+	if tick_timer != null and is_instance_valid(tick_timer):
+		tick_timer.paused = on
+	if _typewriter_timer != null and is_instance_valid(_typewriter_timer):
 		_typewriter_timer.paused = on
 	if on:
 		GameState.save_game()
 
 func _go_to_menu() -> void:
 	GameState.save_game()
-	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+	if is_inside_tree():
+		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
