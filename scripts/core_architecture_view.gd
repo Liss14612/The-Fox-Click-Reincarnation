@@ -2,8 +2,8 @@ class_name CoreArchitectureView
 extends Control
 
 const SLOTS_COUNT: int = 12
-const COLS: int = 6
-const ROWS: int = 2
+const COLS: int = 4
+const ROWS: int = 3
 
 const MODULE_SHORTS: Array[String] = [
 	"КОПИЛКА", "БАК", "ТАЙНИК", "ЛАРЁК", "ПИТОН", "ТЕРМИНАЛ",
@@ -28,55 +28,55 @@ var _glyph_pts4 := PackedVector2Array()
 var _glyph_pts5 := PackedVector2Array()
 var _slot_rects: Array[Rect2] = []
 var _cached_sz: Vector2 = Vector2(-1.0, -1.0)
+var _reduce_noise: bool = false
+var _noise_cb: Callable
 
 func _ready() -> void:
 	_wave_pts.resize(7)
 	_glyph_pts4.resize(4)
 	_glyph_pts5.resize(5)
 	_slot_rects.resize(SLOTS_COUNT)
-	custom_minimum_size = Vector2(360.0, 186.0)
+	custom_minimum_size = Vector2(360.0, 240.0)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	mouse_exited.connect(_on_mouse_exited)
 
-	var root: VBoxContainer = VBoxContainer.new()
+	_reduce_noise = FoxSettings.reduce_noise
+	_noise_cb = Callable(self, "_on_reduce_noise_changed")
+	if not FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.connect(_noise_cb)
+
+	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_theme_constant_override("separation", 4)
+	root.add_theme_constant_override("separation", 6)
 	root.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(root)
 
-	var title: Label = Label.new()
-	title.text = "АРХИТЕКТУРА ЯДРА"
-	title.add_theme_font_size_override("font_size", 11)
-	title.add_theme_color_override("font_color", Color("#c0392b"))
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(title)
-
-	var frame: PanelContainer = PanelContainer.new()
+	var frame := PanelContainer.new()
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.mouse_filter = Control.MOUSE_FILTER_PASS
-	frame.add_theme_stylebox_override("panel", _make_frame_style())
+	frame.add_theme_stylebox_override("panel", FoxTheme.panel_style(FoxTheme.LINE, FoxTheme.BG, 1, 3, 10, 10))
+	FoxTheme.attach_ritual_corners(frame, FoxTheme.LINE_HOVER, 8.0)
 	root.add_child(frame)
 
-	var inner: VBoxContainer = VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 4)
+	var inner := VBoxContainer.new()
+	inner.add_theme_constant_override("separation", 6)
 	inner.mouse_filter = Control.MOUSE_FILTER_PASS
 	frame.add_child(inner)
 
 	_canvas_area = Control.new()
-	_canvas_area.custom_minimum_size = Vector2(0.0, 140.0)
+	_canvas_area.custom_minimum_size = Vector2(0.0, 196.0)
 	_canvas_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas_area.mouse_filter = Control.MOUSE_FILTER_PASS
 	_canvas_area.draw.connect(_draw_architecture)
 	_canvas_area.mouse_exited.connect(_on_mouse_exited)
 	inner.add_child(_canvas_area)
 
-	var sep: HSeparator = HSeparator.new()
+	var sep := HSeparator.new()
 	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sep.add_theme_color_override("color", Color(0.23, 0.04, 0.06, 0.85))
 	inner.add_child(sep)
 
-	var hud: HBoxContainer = HBoxContainer.new()
+	var hud := HBoxContainer.new()
 	hud.add_theme_constant_override("separation", 8)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(hud)
@@ -84,26 +84,27 @@ func _ready() -> void:
 	_hud_active_lbl = Label.new()
 	_hud_active_lbl.text = "МОДУЛЕЙ АКТИВНО: 0 / 12"
 	_hud_active_lbl.add_theme_font_size_override("font_size", 11)
-	_hud_active_lbl.add_theme_color_override("font_color", Color("#926870"))
+	_hud_active_lbl.add_theme_color_override("font_color", FoxTheme.TEXT_DIM)
 	_hud_active_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(_hud_active_lbl)
 
 	_hud_hover_lbl = Label.new()
 	_hud_hover_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hud_hover_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hud_hover_lbl.text = "Ядро пусто — купи первый модуль"
+	_hud_hover_lbl.text = "Наведи на модуль для телеметрии"
 	_hud_hover_lbl.add_theme_font_size_override("font_size", 11)
-	_hud_hover_lbl.add_theme_color_override("font_color", Color("#ecd9dc"))
+	_hud_hover_lbl.add_theme_color_override("font_color", FoxTheme.TEXT)
 	_hud_hover_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(_hud_hover_lbl)
 
-func _make_frame_style() -> StyleBoxFlat:
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.02, 0.005, 0.01, 0.96)
-	sb.border_color = Color("#4a0e16")
-	sb.set_border_width_all(2)
-	sb.set_content_margin_all(6)
-	return sb
+func _exit_tree() -> void:
+	if _noise_cb.is_valid() and FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.disconnect(_noise_cb)
+
+func _on_reduce_noise_changed(enabled: bool) -> void:
+	_reduce_noise = enabled
+	if is_instance_valid(_canvas_area):
+		_canvas_area.queue_redraw()
 
 func sync_from_state(
 	counts: Array[int],
@@ -127,16 +128,19 @@ func sync_from_state(
 	for n: int in building_counts:
 		if n > 0:
 			active += 1
-	_hud_active_lbl.text = "МОДУЛЕЙ АКТИВНО: %d / %d" % [active, SLOTS_COUNT]
+	_hud_active_lbl.text = "УЗЛОВ: %d / %d" % [active, SLOTS_COUNT]
 
 	if _hovered_idx >= 0 and _hovered_idx < SLOTS_COUNT:
 		var b_name: String = building_names[_hovered_idx] if _hovered_idx < building_names.size() else MODULE_SHORTS[_hovered_idx]
 		var own: int = building_counts[_hovered_idx] if _hovered_idx < building_counts.size() else 0
 		var b_c: float = building_cps[_hovered_idx] if _hovered_idx < building_cps.size() else 0.0
 		var share: float = (b_c / total_cps * 100.0) if total_cps > 0.0 else 0.0
-		_hud_hover_lbl.text = "%s: ×%d (%.1f/с · %.1f%%)" % [b_name, own, b_c, share]
+		var b_str: String = BigNum.from_float(b_c).format_ru() if b_c > 0.0 else "0"
+		_hud_hover_lbl.text = "%s: ×%d (%s/с · %.1f%%)" % [b_name, own, b_str, share]
+		_hud_hover_lbl.add_theme_color_override("font_color", FoxTheme.RED_SOFT)
 	else:
-		_hud_hover_lbl.text = "Наведи на модуль для телеметрии" if active > 0 else "Ядро пусто — купи первый модуль"
+		_hud_hover_lbl.text = "Наведи на модуль для телеметрии" if active > 0 else "Ядро пусто — купи первый узел"
+		_hud_hover_lbl.add_theme_color_override("font_color", FoxTheme.TEXT_DIM)
 
 	if changed and _canvas_area != null and is_instance_valid(_canvas_area):
 		_canvas_area.queue_redraw()
@@ -144,10 +148,10 @@ func sync_from_state(
 func _get_slot_rect(idx: int, area_size: Vector2) -> Rect2:
 	var pad_x: float = 6.0
 	var pad_y: float = 6.0
-	var gap_x: float = 6.0
+	var gap_x: float = 8.0
 	var gap_y: float = 8.0
-	var w: float = maxf(24.0, (area_size.x - pad_x * 2.0 - gap_x * float(COLS - 1)) / float(COLS))
-	var h: float = maxf(32.0, (area_size.y - pad_y * 2.0 - gap_y * float(ROWS - 1)) / float(ROWS))
+	var w: float = maxf(36.0, (area_size.x - pad_x * 2.0 - gap_x * float(COLS - 1)) / float(COLS))
+	var h: float = maxf(44.0, (area_size.y - pad_y * 2.0 - gap_y * float(ROWS - 1)) / float(ROWS))
 	var col: int = idx % COLS
 	var row: int = idx / COLS
 	return Rect2(pad_x + float(col) * (w + gap_x), pad_y + float(row) * (h + gap_y), w, h)
@@ -176,8 +180,8 @@ func _gui_input(event: InputEvent) -> void:
 			_canvas_area.queue_redraw()
 
 func _has_active_animation() -> bool:
-	if infection_pct > 0:
-		return true
+	if _reduce_noise:
+		return false
 	var sz: int = building_counts.size()
 	for idx: int in [4, 6, 9, 11]:
 		if idx < sz and building_counts[idx] > 0:
@@ -224,14 +228,14 @@ func _draw_module_glyph(idx: int, center: Vector2, col: Color) -> void:
 			_canvas_area.draw_rect(Rect2(center + Vector2(-8.0, -7.0), Vector2(16.0, 14.0)), col, false, 1.2)
 			for wi: int in range(7):
 				var x: float = float(-6 + wi * 2)
-				var wy: float = sin(x * 0.7 + _t * 3.0) * 3.2
+				var wy: float = sin(x * 0.7 + (0.0 if _reduce_noise else _t * 3.0)) * 3.0
 				_wave_pts[wi] = center + Vector2(x, wy)
 			_canvas_area.draw_polyline(_wave_pts, col, 1.6, true)
 		5:
 			_canvas_area.draw_rect(Rect2(center + Vector2(-9.0, -7.0), Vector2(18.0, 11.0)), col, false, 1.5)
 			_canvas_area.draw_line(center + Vector2(-4.0, 6.0), center + Vector2(4.0, 6.0), col, 1.5)
 		6:
-			_canvas_area.draw_circle(center + Vector2(0.0, -4.0 + sin(_t * 2.0) * 1.2), 3.0, col)
+			_canvas_area.draw_circle(center + Vector2(0.0, -4.0 + (0.0 if _reduce_noise else sin(_t * 2.0) * 1.2)), 3.0, col)
 			_canvas_area.draw_line(center + Vector2(-8.0, 7.0), center + Vector2(8.0, 7.0), col, 1.8)
 		7:
 			_glyph_pts4[0] = center + Vector2(-8.0, 7.0)
@@ -251,14 +255,16 @@ func _draw_module_glyph(idx: int, center: Vector2, col: Color) -> void:
 			_glyph_pts5[3] = center + Vector2(-5.0, 0.0)
 			_glyph_pts5[4] = _glyph_pts5[0]
 			_canvas_area.draw_polyline(_glyph_pts5, col, 1.5, true)
-			var orb: Vector2 = center + Vector2(cos(_t * 2.5) * 9.0, sin(_t * 2.5) * 4.0)
-			_canvas_area.draw_circle(orb, 2.2, Color("#c77dff"))
+			var orb_ang: float = 0.7 if _reduce_noise else _t * 2.5
+			var orb: Vector2 = center + Vector2(cos(orb_ang) * 9.0, sin(orb_ang) * 4.0)
+			_canvas_area.draw_circle(orb, 2.2, FoxTheme.RED)
 		10:
 			_canvas_area.draw_arc(center + Vector2(0.0, -1.0), 7.0, PI, TAU, 16, col, 1.5, true)
 			_canvas_area.draw_line(center + Vector2(0.0, -1.0), center + Vector2(0.0, 7.0), col, 1.5)
 		11:
-			_canvas_area.draw_circle(center, 4.0, Color("#d6ff3a"))
-			_canvas_area.draw_arc(center, 9.0 + sin(_t * 3.0) * 1.5, 0.0, TAU, 24, Color("#ff1e38"), 1.6, true)
+			_canvas_area.draw_circle(center, 4.0, FoxTheme.AMBER)
+			var r_ring: float = 9.0 + (0.0 if _reduce_noise else sin(_t * 3.0) * 1.5)
+			_canvas_area.draw_arc(center, r_ring, 0.0, TAU, 24, FoxTheme.RED, 1.6, true)
 
 func _draw_architecture() -> void:
 	if _canvas_area == null or not is_instance_valid(_canvas_area):
@@ -267,27 +273,29 @@ func _draw_architecture() -> void:
 	if sz.x < 20.0 or sz.y < 20.0:
 		return
 
-	var font: Font = get_theme_default_font()
+	var font: Font = FoxTheme.get_mono_font()
 	if sz != _cached_sz:
 		_cached_sz = sz
 		for i: int in range(SLOTS_COUNT):
 			_slot_rects[i] = _get_slot_rect(i, sz)
 	var rects: Array[Rect2] = _slot_rects
 
+	# Линии связей между соседними узлами
 	for i: int in range(SLOTS_COUNT - 1):
 		var c1: Vector2 = rects[i].get_center()
 		var c2: Vector2 = rects[i + 1].get_center()
 		var n1: int = building_counts[i] if i < building_counts.size() else 0
 		var n2: int = building_counts[i + 1] if (i + 1) < building_counts.size() else 0
 		var active: bool = n1 > 0 and n2 > 0
-		var wire_col: Color = Color(1.0, 0.12, 0.22, 0.45) if active else Color(0.29, 0.05, 0.09, 0.25)
-		_canvas_area.draw_line(c1, c2, wire_col, 2.0 if active else 1.0, true)
+		var highlighted: bool = _hovered_idx == i or _hovered_idx == (i + 1)
+		var wire_col: Color = FoxTheme.RED_BRIGHT if (highlighted and active) else (FoxTheme.RED if active else Color("#3A0C15"))
+		_canvas_area.draw_line(c1, c2, wire_col, 2.4 if (highlighted and active) else (1.8 if active else 1.0), true)
 
-		if active:
-			var p: float = fmod(_t * 0.45 + float(i) * 0.17, 1.0)
+		if active and not _reduce_noise:
+			var p: float = fmod(_t * 0.48 + float(i) * 0.17, 1.0)
 			var pulse_pos: Vector2 = c1.lerp(c2, p)
-			var pulse_col: Color = Color("#00e5ff") if i >= 7 else Color("#ff1e38")
-			_canvas_area.draw_rect(Rect2(pulse_pos - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), pulse_col, true)
+			var pulse_col: Color = FoxTheme.AMBER if i >= 8 else FoxTheme.RED_BRIGHT
+			_canvas_area.draw_rect(Rect2(pulse_pos - Vector2(2.4, 2.4), Vector2(4.8, 4.8)), pulse_col, true)
 
 	for i: int in range(SLOTS_COUNT):
 		var r: Rect2 = rects[i]
@@ -295,16 +303,18 @@ func _draw_architecture() -> void:
 		var is_hov: bool = _hovered_idx == i
 		var od_stacks: int = maxi(0, (own - overdrive_step) / 25)
 
-		var bg_col: Color = Color(0.09, 0.02, 0.035, 0.92) if own > 0 else Color(0.03, 0.008, 0.015, 0.7)
+		var bg_col: Color = FoxTheme.SURFACE_ELEVATED if own > 0 else FoxTheme.PANEL_BG
+		if is_hov:
+			bg_col = FoxTheme.SURFACE_HOVER.lightened(0.06)
 		_canvas_area.draw_rect(r, bg_col, true)
 
-		var border_col: Color = Color("#3a0b10")
+		var border_col: Color = FoxTheme.LINE
 		if is_hov:
-			border_col = Color("#00e5ff")
+			border_col = FoxTheme.RED
 		elif od_stacks > 0:
-			border_col = Color("#d6ff3a")
+			border_col = FoxTheme.AMBER
 		elif own > 0:
-			border_col = Color("#c0392b")
+			border_col = FoxTheme.LINE_HOVER
 
 		if own > 0 or is_hov or od_stacks > 0:
 			var bw: float = 1.8 if (is_hov or od_stacks > 0) else 1.2
@@ -312,32 +322,15 @@ func _draw_architecture() -> void:
 		else:
 			_draw_dashed_rect(r, border_col, 1.0)
 
+		var short_name: String = MODULE_SHORTS[i] if i < MODULE_SHORTS.size() else ("УЗЕЛ %02d" % (i + 1))
 		if own > 0:
-			var glyph_col: Color = Color("#ecd9dc")
-			if i >= 8:
-				glyph_col = Color("#00e5ff")
-			elif i >= 6:
-				glyph_col = Color("#ff1e38")
-			_draw_module_glyph(i, r.position + Vector2(r.size.x * 0.5, r.size.y * 0.40), glyph_col)
+			var glyph_col: Color = FoxTheme.AMBER if i >= 9 else (FoxTheme.RED_BRIGHT if i >= 5 else FoxTheme.TEXT)
+			_draw_module_glyph(i, r.position + Vector2(r.size.x * 0.5, r.size.y * 0.36), glyph_col)
+			_canvas_area.draw_string(font, Vector2(r.position.x + 5.0, r.end.y - 16.0), short_name, HORIZONTAL_ALIGNMENT_CENTER, int(r.size.x - 10.0), 9, FoxTheme.TEXT_DIM)
 			var cnt_txt: String = "×%d" % own
-			var cnt_col: Color = Color("#d6ff3a") if od_stacks > 0 else Color("#ecd9dc")
-			_canvas_area.draw_string(font, Vector2(r.position.x + 4.0, r.end.y - 4.0), cnt_txt, HORIZONTAL_ALIGNMENT_LEFT, int(r.size.x - 8.0), 10, cnt_col)
+			var cnt_col: Color = FoxTheme.AMBER if od_stacks > 0 else FoxTheme.TEXT
+			_canvas_area.draw_string(font, Vector2(r.position.x + 5.0, r.end.y - 4.0), cnt_txt, HORIZONTAL_ALIGNMENT_CENTER, int(r.size.x - 10.0), 10, cnt_col)
 		else:
 			var idx_txt: String = "[%02d]" % (i + 1)
-			_canvas_area.draw_string(font, Vector2(r.position.x, r.position.y + r.size.y * 0.55), idx_txt, HORIZONTAL_ALIGNMENT_CENTER, int(r.size.x), 10, Color("#5a353b"))
-
-	if infection_pct > 0:
-		var inf_f: float = float(infection_pct) / 100.0
-		var vines: int = maxi(1, int(ceil(inf_f * 6.0)))
-		var vine_col: Color = Color(1.0, 0.12, 0.22, 0.22 + inf_f * 0.42)
-		for v: int in range(vines):
-			var from_left: bool = (v % 2) == 0
-			var start_x: float = 0.0 if from_left else sz.x
-			var start_y: float = fmod(float(v) * 37.0, maxf(1.0, sz.y))
-			var cur: Vector2 = Vector2(start_x, start_y)
-			for s: int in range(5):
-				var step_x: float = (1.0 if from_left else -1.0) * (sz.x * 0.16)
-				var step_y: float = sin(_t * 1.4 + float(v) + float(s) * 1.5) * 10.0
-				var nxt: Vector2 = cur + Vector2(step_x, step_y)
-				_canvas_area.draw_line(cur, nxt, vine_col, 1.4, true)
-				cur = nxt
+			_canvas_area.draw_string(font, Vector2(r.position.x, r.position.y + r.size.y * 0.48), idx_txt, HORIZONTAL_ALIGNMENT_CENTER, int(r.size.x), 10, FoxTheme.TEXT_MUTED)
+			_canvas_area.draw_string(font, Vector2(r.position.x + 4.0, r.end.y - 6.0), short_name, HORIZONTAL_ALIGNMENT_CENTER, int(r.size.x - 8.0), 9, FoxTheme.TEXT_MUTED)

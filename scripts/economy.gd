@@ -47,12 +47,6 @@ static func offline_cap_now(s: Variant) -> float:
 		return GameData.OFFLINE_CAP_H
 	return GameData.OFFLINE_CAP_H + float(s.perks.get("offline_cap_add", 0.0))
 
-static func myc_cost(s: Variant) -> float:
-	if s == null:
-		return 250.0
-	var inf_stage: int = int(floor(float(s.infection) / 20.0))
-	return 250.0 * pow(3.2, float(inf_stage))
-
 static func cost_mul(s: Variant) -> float:
 	if s == null:
 		return 1.0
@@ -280,9 +274,18 @@ static func tier_of(phase: int) -> int:
 static func new_shards(s: Variant) -> int:
 	if s == null:
 		return 0
-	var life_f: float = maxf(0.0, s.life_earned.to_float()) if s.life_earned != null else 0.0
 	var gain_mult: float = 1.0 + float(s.perks.get("shard_gain", 0.0))
-	var total_possible: int = int(floor(pow(life_f / GameData.SHARD_DIV, 1.0 / 3.0) * gain_mult + 1e-9))
+	var life_bn: BigNum = s.life_earned
+	if life_bn == null or life_bn.mantissa <= 0.0:
+		return 0
+	var life_f: float = life_bn.to_float()
+	var total_possible: int = 0
+	if is_inf(life_f) or life_bn.exponent > 290:
+		var log10_val: float = (life_bn.log10_val() - log(GameData.SHARD_DIV) / log(10.0)) / 3.0
+		var est_f: float = pow(10.0, minf(log10_val, 8.9)) * gain_mult
+		total_possible = clampi(int(floor(est_f)), 0, 1000000000)
+	else:
+		total_possible = int(floor(pow(life_f / GameData.SHARD_DIV, 1.0 / 3.0) * gain_mult + 1e-9))
 	return maxi(0, total_possible - int(s.shards))
 
 static func can_reincarnate(s: Variant) -> bool:

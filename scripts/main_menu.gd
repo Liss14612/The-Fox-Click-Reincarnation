@@ -1,14 +1,10 @@
 extends Control
 
-const BG_COL := Color("#050000")
-const RED := Color("#ff0033")
-const RED_DIM := Color("#660014")
-const RED_SOFT := Color("#ff5266")
-const GREEN := Color("#00ff44")
-
 const MAIN_SCENE := "res://scenes/main.tscn"
 const INTRO_SCENE := "res://scenes/intro.tscn"
 const CRT_SHADER := "res://shaders/fox_crt.gdshader"
+const FoxTransitionScript := preload("res://scripts/fox_transition.gd")
+const AchievementsModalScript := preload("res://scripts/achievements_modal.gd")
 const TITLE_TEXT := "THE FOX CLICK\nREINCARNATION"
 const GLITCH_GLYPHS := "#%&@01▓░▒/\\"
 const SEAL_SCALE := 1.35
@@ -30,12 +26,7 @@ const SAVE_FILE_FALLBACK := "user://fox_save.json"
 @onready var quit_btn: Button = %QuitButton
 @onready var shade: ColorRect = %Shade
 @onready var settings_panel: SettingsPanel = %SettingsPanel
-@onready var archive_panel: PanelContainer = %ArchivePanel
-@onready var archive_title: Label = %ArchiveTitle
-@onready var archive_close_btn: Button = %CloseButton
-@onready var archive_scroll: ScrollContainer = %ArchiveScroll
-@onready var archive_list: VBoxContainer = %ArchiveList
-@onready var lore_lbl: Label = %LoreLabel
+@onready var legacy_archive_panel: PanelContainer = %ArchivePanel
 @onready var confirm_panel: PanelContainer = %ConfirmPanel
 @onready var confirm_lbl: Label = %ConfirmLabel
 @onready var yes_btn: Button = %YesButton
@@ -53,9 +44,8 @@ var _user_interacted: bool = false
 var _open_panel: Control = null
 var _has_save: bool = false
 var _crt_mat: ShaderMaterial
-var _archive_rows: Array[Dictionary] = []
-var _archive_empty_sb: StyleBoxEmpty
-var _archive_hover_sb: StyleBoxFlat
+var _ach_wrap: MarginContainer
+var _ach_modal: AchievementsModalScript
 
 func _get_save_path() -> String:
 	if "SAVE_PATH" in GameData:
@@ -64,7 +54,7 @@ func _get_save_path() -> String:
 
 func _ready() -> void:
 	_user_interacted = false
-	fade.color = Color(0.0, 0.0, 0.0, 1.0)
+	fade.color = Color(0.027, 0.008, 0.016, 1.0)
 	fade.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	fade.visible = true
 	flash.color = Color(0.0, 0.0, 0.0, 1.0)
@@ -73,18 +63,23 @@ func _ready() -> void:
 	visual.visible = true
 	_sync_bg_layout()
 
+	if legacy_archive_panel != null:
+		legacy_archive_panel.visible = false
+
 	_has_save = FileAccess.file_exists(_get_save_path())
 	_apply_mono_theme()
 	_style_texts()
 	_style_menu_buttons()
 	_style_panels()
+	_build_achievements_modal()
 	_build_seal()
 	_setup_crt()
 	if bg != null:
 		bg.setup(GameState.last_phase if _has_save else 1, GameState.reinc if _has_save else 0)
 
-	for p: Control in [shade, settings_panel, archive_panel, confirm_panel, info_panel]:
-		p.visible = false
+	for p: Control in [shade, settings_panel, _ach_wrap, confirm_panel, info_panel]:
+		if p != null:
+			p.visible = false
 
 	continue_btn.disabled = not _has_save
 	continue_btn.pressed.connect(_enter_game)
@@ -100,14 +95,13 @@ func _ready() -> void:
 	)
 	no_btn.pressed.connect(_hide_panels)
 	info_close_btn.pressed.connect(_hide_panels)
-	archive_close_btn.pressed.connect(_hide_panels)
 	settings_panel.closed.connect(_hide_panels)
 	settings_panel.shake_preview.connect(_shake)
 	shade.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed:
 			_hide_panels()
 	)
-	for b: Button in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn, yes_btn, no_btn, archive_close_btn, info_close_btn]:
+	for b: Button in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn, yes_btn, no_btn, info_close_btn]:
 		b.mouse_entered.connect(func() -> void:
 			if _user_interacted and not _entering and not b.disabled:
 				Audio.play_sfx("ui")
@@ -133,7 +127,7 @@ func _ready() -> void:
 	visual.visible = true
 
 	var fade_tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	fade_tw.tween_property(fade, "modulate:a", 0.0, 0.9)
+	fade_tw.tween_property(fade, "modulate:a", 0.0, 0.75)
 
 	_type_voice_line()
 	(continue_btn if _has_save else new_btn).grab_focus()
@@ -155,91 +149,90 @@ func _unhandled_input(event: InputEvent) -> void:
 		_hide_panels()
 		get_viewport().set_input_as_handled()
 
-# ---------------------------------------------------------------- СТИЛИ
-
-func _box(bg_col: Color, border: Color, bw: int, shadow: int = 0) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg_col
-	s.set_border_width_all(bw)
-	s.border_color = border
-	s.shadow_color = Color(1.0, 0.0, 0.2, 0.3)
-	s.shadow_size = shadow
-	s.content_margin_left = 20
-	s.content_margin_right = 20
-	s.content_margin_top = 12
-	s.content_margin_bottom = 12
-	return s
-
 func _apply_mono_theme() -> void:
-	var f := SystemFont.new()
-	f.font_names = PackedStringArray([
-		"JetBrains Mono", "Consolas", "Cascadia Mono", "Courier New",
-		"DejaVu Sans Mono", "Liberation Mono", "monospace"
-	])
-	var th := Theme.new()
-	th.default_font = f
-	th.default_font_size = 14
-	theme = th
+	theme = FoxTheme.build_theme(14)
 
 func _style_texts() -> void:
 	title_lbl.add_theme_font_size_override("font_size", 42)
-	title_lbl.add_theme_color_override("font_color", RED)
-	title_lbl.add_theme_color_override("font_shadow_color", Color(1.0, 0.0, 0.2, 0.35))
+	title_lbl.add_theme_color_override("font_color", FoxTheme.RED)
+	title_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.55))
 	title_lbl.add_theme_constant_override("shadow_offset_x", 3)
 	tag_lbl.add_theme_font_size_override("font_size", 13)
-	tag_lbl.add_theme_color_override("font_color", GREEN)
+	tag_lbl.add_theme_color_override("font_color", FoxTheme.TEXT_DIM)
 	voice_lbl.add_theme_font_size_override("font_size", 15)
-	voice_lbl.add_theme_color_override("font_color", RED_SOFT)
+	voice_lbl.add_theme_color_override("font_color", FoxTheme.TEXT)
 	voice_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	version_lbl.add_theme_font_size_override("font_size", 12)
-	version_lbl.add_theme_color_override("font_color", RED_DIM)
+	version_lbl.add_theme_color_override("font_color", FoxTheme.TEXT_MUTED)
 	version_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 func _style_menu_buttons() -> void:
-	var normal := _box(Color("#12030a"), RED_DIM, 2)
-	var hover := _box(RED, RED, 2, 14)
-	var press := _box(RED_SOFT, RED_SOFT, 2, 6)
-	var off := _box(Color("#0a0205"), Color("#2a0a10"), 2)
+	continue_btn.text = "ПРОДОЛЖИТЬ"
+	new_btn.text = "НОВАЯ ИГРА"
+	ach_btn.text = "ДОСТИЖЕНИЯ"
+	settings_btn.text = "НАСТРОЙКИ"
+	credits_btn.text = "АВТОРЫ"
+	quit_btn.text = "ВЫХОД"
+	yes_btn.text = "ДА"
+	no_btn.text = "НЕТ"
+	info_close_btn.text = "ЗАКРЫТЬ"
+
+	var icon_map := {
+		continue_btn: "sigil",
+		new_btn: "blood",
+		ach_btn: "trophy",
+		settings_btn: "settings",
+		credits_btn: "system",
+		quit_btn: "pause",
+		yes_btn: "blood",
+		no_btn: "pause",
+		info_close_btn: "sigil"
+	}
 	for b: Button in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn, yes_btn, no_btn, info_close_btn]:
-		b.add_theme_stylebox_override("normal", normal)
-		b.add_theme_stylebox_override("hover", hover)
-		b.add_theme_stylebox_override("focus", hover)
-		b.add_theme_stylebox_override("pressed", press)
-		b.add_theme_stylebox_override("disabled", off)
-		b.add_theme_color_override("font_color", RED_SOFT)
-		b.add_theme_color_override("font_hover_color", BG_COL)
-		b.add_theme_color_override("font_focus_color", BG_COL)
-		b.add_theme_color_override("font_pressed_color", BG_COL)
-		b.add_theme_color_override("font_disabled_color", Color("#3a1018"))
-		b.add_theme_font_size_override("font_size", 18)
-		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var primary := (b == continue_btn and _has_save) or (b == new_btn and not _has_save) or (b == yes_btn)
+		var is_main_btn := b in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn]
+		RitualIcon.attach_to_button(b, str(icon_map.get(b, "sigil")), FoxTheme.RED, 18.0 if is_main_btn else 16.0, 14.0)
+		FoxTheme.style_button(b, FoxTheme.RED, primary, 18, 12, primary or b in [continue_btn, new_btn, ach_btn, settings_btn, yes_btn])
+		b.focus_mode = Control.FOCUS_ALL
+		b.add_theme_font_size_override("font_size", 16)
+		FoxTheme.attach_button_fx(b, 1.02, 0.97)
 	for b: Button in [continue_btn, new_btn, ach_btn, settings_btn, credits_btn, quit_btn]:
-		b.custom_minimum_size = Vector2(380.0, 50.0)
-	quit_btn.add_theme_stylebox_override("normal", _box(Color("#2a050c"), RED, 2))
+		b.custom_minimum_size = Vector2(380.0, 48.0)
+	FoxTheme.sync_button_state(continue_btn, continue_btn != null and not continue_btn.disabled)
 
 func _style_panels() -> void:
-	for p: PanelContainer in [archive_panel, confirm_panel, info_panel]:
-		p.add_theme_stylebox_override("panel", FoxTheme.panel_style(RED, Color("#080103"), 2))
-	archive_title.add_theme_color_override("font_color", RED)
-	archive_title.add_theme_font_size_override("font_size", 18)
-	lore_lbl.add_theme_color_override("font_color", RED_SOFT)
-	lore_lbl.custom_minimum_size = Vector2(0.0, 56.0)
-	confirm_lbl.add_theme_color_override("font_color", RED_SOFT)
+	for p: PanelContainer in [confirm_panel, info_panel]:
+		p.add_theme_stylebox_override("panel", FoxTheme.panel_style(FoxTheme.LINE_HOVER, FoxTheme.PANEL_BG, 1, 3, 20, 18))
+		FoxTheme.attach_ritual_corners(p, FoxTheme.RED, 9.0)
+	confirm_lbl.text = "⸸  " + confirm_lbl.text
+	confirm_lbl.add_theme_color_override("font_color", FoxTheme.TEXT)
 	confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	confirm_lbl.custom_minimum_size = Vector2(420.0, 0.0)
-	info_lbl.add_theme_color_override("font_color", Color("#c8b0b5"))
+	info_lbl.add_theme_color_override("font_color", FoxTheme.TEXT)
 	info_lbl.add_theme_font_size_override("font_size", 15)
 	info_lbl.add_theme_constant_override("line_spacing", 6)
 	info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_lbl.custom_minimum_size = Vector2(420.0, 0.0)
 	info_lbl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	archive_close_btn.flat = true
-	for st: String in ["normal", "hover", "pressed", "focus"]:
-		archive_close_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	archive_close_btn.add_theme_color_override("font_color", RED_DIM)
-	archive_close_btn.add_theme_color_override("font_hover_color", RED)
-	FoxTheme.apply_scrollbar(archive_scroll.get_v_scroll_bar())
+
+func _build_achievements_modal() -> void:
+	_ach_wrap = MarginContainer.new()
+	_ach_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ach_wrap.add_theme_constant_override("margin_left", 60)
+	_ach_wrap.add_theme_constant_override("margin_right", 60)
+	_ach_wrap.add_theme_constant_override("margin_top", 44)
+	_ach_wrap.add_theme_constant_override("margin_bottom", 44)
+	_ach_wrap.mouse_filter = Control.MOUSE_FILTER_PASS
+	_ach_wrap.visible = false
+	add_child(_ach_wrap)
+	move_child(_ach_wrap, shade.get_index() + 1)
+
+	_ach_modal = AchievementsModalScript.new()
+	_ach_modal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ach_modal.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_ach_modal.closed.connect(_hide_panels)
+	_ach_wrap.add_child(_ach_modal)
 
 func _setup_crt() -> void:
 	if not ResourceLoader.exists(CRT_SHADER):
@@ -260,12 +253,10 @@ func _apply_noise_mode() -> void:
 		bg.set_calm(calm)
 	_restore_title()
 
-# ---------------------------------------------------------------- ПРАВАЯ ЧАСТЬ: ПЕЧАТЬ + ЛИС
-
 func _build_seal() -> void:
 	_seal = CoreSigilButton.new()
-	_seal.custom_minimum_size = Vector2(216.0, 216.0)
-	_seal.size = Vector2(216.0, 216.0)
+	_seal.custom_minimum_size = Vector2(244.0, 244.0)
+	_seal.size = Vector2(244.0, 244.0)
 	_seal.tier = 2
 	_seal.scale = Vector2(SEAL_SCALE, SEAL_SCALE)
 	_seal.pivot_offset = _seal.size * 0.5
@@ -274,7 +265,7 @@ func _build_seal() -> void:
 		_seal.trigger_hit_vfx(randf() < 0.12)
 		fox.poke()
 		Audio.play_sfx("click")
-		if FoxSettings.button_bounce:
+		if FoxSettings.button_bounce and not FoxSettings.reduce_noise:
 			var tw := create_tween()
 			tw.tween_property(_seal, "scale", Vector2.ONE * SEAL_SCALE * 0.9, 0.05)
 			tw.tween_property(_seal, "scale", Vector2.ONE * SEAL_SCALE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -282,7 +273,7 @@ func _build_seal() -> void:
 
 func _layout_visual() -> void:
 	var s := visual.size
-	seal_holder.position = s * Vector2(0.30, 0.55) - Vector2(108.0, 108.0)
+	seal_holder.position = s * Vector2(0.30, 0.55) - Vector2(122.0, 122.0)
 	fox.position = s * Vector2(0.70, 0.52) - fox.custom_minimum_size * 0.5
 	fox.size = fox.custom_minimum_size
 	_sync_bg_layout()
@@ -313,8 +304,6 @@ func _queue_bg_sync() -> void:
 	await get_tree().process_frame
 	if is_inside_tree():
 		_sync_bg_layout()
-
-# ---------------------------------------------------------------- НАЗВАНИЕ / ЛОГ ЛИСА
 
 func _title_glitch_loop() -> void:
 	while is_inside_tree() and not _entering:
@@ -376,100 +365,37 @@ func _type_voice_line() -> void:
 	var dur := maxf(0.4, float(voice_lbl.text.length()) * 0.03)
 	create_tween().tween_property(voice_lbl, "visible_ratio", 1.0, dur)
 
-# ---------------------------------------------------------------- ОКНА
-
 func _show_panel(p: Control) -> void:
 	if _entering:
 		return
 	_hide_panels(true)
 	_open_panel = p
-	shade.visible = true
-	p.visible = true
-	shade.modulate.a = 0.0
-	p.modulate.a = 0.0
-	p.scale = Vector2(0.96, 0.96)
-	p.pivot_offset = p.size * 0.5
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(p, "modulate:a", 1.0, 0.16)
-	tw.tween_property(shade, "modulate:a", 1.0, 0.16)
-	tw.tween_property(p, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var target_box: Control = _ach_modal if p == _ach_wrap else p
+	if p == _ach_wrap:
+		_ach_wrap.visible = true
+	FoxTheme.animate_modal_open(shade, target_box)
+	if p != _ach_wrap:
+		p.visible = true
 
 func _hide_panels(instant: bool = false) -> void:
 	if _open_panel == null:
 		return
 	var p := _open_panel
 	_open_panel = null
+	var target_box: Control = _ach_modal if p == _ach_wrap else p
 	if instant:
 		p.visible = false
 		shade.visible = false
 		return
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(p, "modulate:a", 0.0, 0.1)
-	tw.tween_property(shade, "modulate:a", 0.0, 0.1)
-	tw.chain().tween_callback(func() -> void:
-		if _open_panel != p:
+	FoxTheme.animate_modal_close(shade, target_box, func() -> void:
+		if is_instance_valid(p):
 			p.visible = false
-		if _open_panel == null:
-			shade.visible = false
 	)
 
 func _open_archive() -> void:
-	_populate_archive()
-	_show_panel(archive_panel)
-
-func _populate_archive() -> void:
-	var entries: Array[Dictionary] = Achievements.listing()
-	var open_cnt := 0
-	if _archive_rows.is_empty():
-		_archive_empty_sb = StyleBoxEmpty.new()
-		_archive_hover_sb = StyleBoxFlat.new()
-		_archive_hover_sb.bg_color = Color(1.0, 0.0, 0.2, 0.12)
-		for i: int in range(entries.size()):
-			var e: Dictionary = entries[i]
-			var ok: bool = e["ok"]
-			if ok:
-				open_cnt += 1
-			var row := Button.new()
-			row.flat = true
-			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			row.focus_mode = Control.FOCUS_NONE
-			for st: String in ["normal", "pressed", "focus"]:
-				row.add_theme_stylebox_override(st, _archive_empty_sb)
-			row.add_theme_stylebox_override("hover", _archive_hover_sb)
-			row.add_theme_font_size_override("font_size", 13)
-			row.add_theme_color_override("font_color", RED if ok else RED_DIM)
-			row.add_theme_color_override("font_hover_color", RED_SOFT if ok else RED_DIM)
-			row.text = ("[OK]     %s   %s" % [e["path"], e["title"]]) if ok else ("[LOCKED] /sys/146/%03d.log   ???" % int(e["id"]))
-			var row_data: Dictionary = {
-				"btn": row,
-				"ok": ok,
-				"lore": str(e["lore"])
-			}
-			row.pressed.connect(func() -> void:
-				lore_lbl.text = ("> " + str(row_data["lore"])) if bool(row_data["ok"]) else "> [ДОСТУП ЗАПРЕЩЁН]"
-				Audio.play_sfx("ui")
-			)
-			archive_list.add_child(row)
-			_archive_rows.append(row_data)
-	else:
-		var count: int = mini(entries.size(), _archive_rows.size())
-		for i: int in range(count):
-			var e: Dictionary = entries[i]
-			var row_data: Dictionary = _archive_rows[i]
-			var ok: bool = e["ok"]
-			if ok:
-				open_cnt += 1
-			if bool(row_data["ok"]) != ok:
-				var row: Button = row_data["btn"]
-				row_data["ok"] = ok
-				row_data["lore"] = str(e["lore"])
-				row.add_theme_color_override("font_color", RED if ok else RED_DIM)
-				row.add_theme_color_override("font_hover_color", RED_SOFT if ok else RED_DIM)
-				row.text = ("[OK]     %s   %s" % [e["path"], e["title"]]) if ok else ("[LOCKED] /sys/146/%03d.log   ???" % int(e["id"]))
-	archive_title.text = "/SYS/146 // ДОСТИЖЕНИЯ  [%d / %d]" % [open_cnt, Achievements.TOTAL]
-	lore_lbl.text = "> Выбери файл."
-
-# ---------------------------------------------------------------- НОВАЯ ИГРА / ВХОД
+	if _ach_modal != null:
+		_ach_modal.refresh_and_prepare()
+	_show_panel(_ach_wrap)
 
 func _on_new_game() -> void:
 	if _has_save:
@@ -515,17 +441,7 @@ func _enter_game() -> void:
 	flash.visible = false
 	flash.modulate.a = 0.0
 
-	fade.color = Color(0.0, 0.0, 0.0, 1.0)
-	fade.visible = true
-	fade.modulate.a = 0.0
 	var next_scene: String = MAIN_SCENE
 	if not _has_save and ResourceLoader.exists(INTRO_SCENE):
 		next_scene = INTRO_SCENE
-
-	var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tw.tween_property(fade, "modulate:a", 1.0, 0.65)
-	tw.tween_interval(0.12)
-	tw.tween_callback(func() -> void:
-		position = Vector2.ZERO
-		get_tree().change_scene_to_file(next_scene)
-)
+	FoxTransitionScript.transition_to(get_tree(), next_scene, FoxTheme.RED)

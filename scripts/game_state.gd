@@ -5,7 +5,6 @@ signal upgrades_changed
 signal phase_changed(new_phase: int)
 signal phase_completed(finished_phase: int, elapsed_sec: float)
 signal reincarnated(new_shards: int)
-signal infection_step(step: int)
 signal stall_detected
 signal voice_logged(text: String)
 signal deal_requested(deal: Dictionary)
@@ -18,7 +17,6 @@ const MAX_STEP_DT := 1.0
 const DEALS: Array[Dictionary] = [
 	{ "id": "over",     "name": "Кровавый оверклокинг", "rew": "×4 к пассивному доходу на 4 мин.",            "cur": "Экран переходит в жёсткий 1-битный ч/б режим." },
 	{ "id": "eater",    "name": "Пожиратель курсора",   "rew": "×10 к силе клика на 2 мин.",                  "cur": "Кнопки магазина убегают от курсора при наведении." },
-	{ "id": "myc",      "name": "Мицелиевый шок",       "rew": "Мицелий мгновенно 100% на 3 мин.",            "cur": "Кнопка «Очищение» заблокирована на 5 мин." },
 	{ "id": "sac",      "name": "Жертва паствы",        "rew": "Мгновенно: 15 минут текущего CPS.",            "cur": "Сжигает 20% самого дорогого купленного здания." },
 	{ "id": "greed",    "name": "Слепая жадность",      "rew": "×3 ко всему доходу на 6 мин.",                "cur": "Все числа и цены заменены на ERR_0x00." },
 	{ "id": "spam",     "name": "Вирусный спам",        "rew": "Мгновенно: 5 глитч-артефактов 146.",           "cur": "Штраф за пропуск глитча растёт с 5% до 15%." },
@@ -40,12 +38,9 @@ var spent: int = 0
 var tree: Dictionary = {}
 var perks: Dictionary = {}
 
-var spores: int = 3
 var b: Array[int] = []
 var b_up: Array = []
 var cu: Dictionary = {}
-var infection: int = 0
-var infection_steps_done: int = 0
 var fx: Dictionary = {}
 
 var run_sec: float = 0.0
@@ -74,19 +69,20 @@ func _ready() -> void:
 	voice_logged.emit(str(GameData.PHASES[p_idx].get("log", "")))
 
 func reset_run_data() -> void:
-	coins = BigNum.zero()
+	var start_c: float = float(perks.get("start_coins", 0.0))
+	var start_p: int = maxi(0, int(floor(float(perks.get("start_piggy", 0.0)))))
+	coins = BigNum.from_float(start_c) if start_c > 0.0 else BigNum.zero()
 	run_earned = BigNum.zero()
-	spores = 3
 	b.clear()
 	b_up.clear()
 	for _i: int in range(GameData.BUILDINGS.size()):
 		b.append(0)
 		b_up.append([])
+	if start_p > 0 and not b.is_empty():
+		b[0] = start_p
 	cu.clear()
 	for u: Dictionary in GameData.SYSTEM_UPS:
 		cu[String(u["k"])] = false
-	infection = 0
-	infection_steps_done = 0
 	phase_time = 0.0
 	run_sec = 0.0
 	clicks = 0
@@ -118,8 +114,6 @@ func _reset_all_state() -> void:
 	reset_all_state()
 
 func is_buff_active() -> bool:
-	if float(fx.get("myc", 0.0)) > 0.0:
-		return true
 	return Time.get_unix_time_from_system() < buff_until
 
 func get_effective_cps() -> BigNum:
@@ -157,7 +151,6 @@ func earn(amount: Variant) -> void:
 		var elapsed: float = phase_time
 		last_phase = ph
 		phase_time = 0.0
-		spores += 3
 		phase_completed.emit(finished_p, elapsed)
 		phase_changed.emit(ph)
 		var p_idx: int = clampi(ph - 1, 0, GameData.PHASES.size() - 1)
@@ -183,8 +176,6 @@ func do_click(is_manual: bool = true) -> Dictionary:
 		manual_clicks += 1
 		if manual_clicks == 1:
 			Achievements.try_unlock_by_key("first_click")
-		if manual_clicks % 15 == 0:
-			spores += 1
 
 	var cap: int = Economy.click_cap_now(self)
 	while not click_win.is_empty() and now - click_win[0] > 1.0:
@@ -319,49 +310,12 @@ func buy_upgrade(up: Dictionary) -> bool:
 	state_changed.emit()
 	return true
 
-func buy_spore() -> bool:
-	if infection >= 100:
-		return false
-	var cost: BigNum = BigNum.from_float(Economy.myc_cost(self))
-	if not coins.gte(cost):
-		Audio.play_sfx("error")
-		return false
-	coins = coins.sub(cost)
-	infection = mini(100, infection + 20)
-	spores += 2
-	if infection >= 100:
-		Achievements.try_unlock_by_key("full_inf")
-	Audio.play_sfx("buy")
-	Fox.on_activity()
-	_check_infection_step()
-	state_changed.emit()
-	return true
-
-func purify() -> bool:
-	if float(fx.get("pur_lock", 0.0)) > 0.0 or infection <= 0:
-		Audio.play_sfx("error")
-		return false
-	coins = coins.mul_float(1.0 - GameData.PURIFY_FRAC)
-	infection = 0
-	infection_steps_done = 0
-	Mutations.purge()
-	Audio.play_sfx("buy")
-	state_changed.emit()
-	return true
-
-func _check_infection_step() -> void:
-	var infection_stage: int = int(floor(float(infection) / 20.0))
-	while infection_steps_done < infection_stage:
-		infection_steps_done += 1
-		infection_step.emit(infection_steps_done)
-
 func catch_glitch() -> BigNum:
 	buff_until = Time.get_unix_time_from_system() + GameData.BUFF_SEC + float(perks.get("glitch_buff_add", 0.0))
-	spores += 3
 	var bonus: BigNum = get_effective_cps().mul_float(5.0 + float(perks.get("glitch_grab", 0.0)))
 	earn(bonus)
 	Audio.play_sfx("win")
-	voice_logged.emit("Переполнение буфера. Ешь. (+3 споры)")
+	voice_logged.emit("Переполнение буфера. Ешь.")
 	state_changed.emit()
 	return bonus
 
@@ -382,9 +336,6 @@ func apply_deal(deal: Dictionary) -> void:
 			fx["over"] = 240.0
 		"eater":
 			fx["eater"] = 120.0
-		"myc":
-			fx["myc"] = 180.0
-			fx["pur_lock"] = 300.0
 		"sac":
 			earn(get_effective_cps().mul_float(900.0))
 			for i: int in range(b.size() - 1, -1, -1):
@@ -438,7 +389,7 @@ func reincarnate() -> bool:
 	return true
 
 func _check_stall() -> void:
-	if _stall_offered or spores <= 0:
+	if _stall_offered:
 		return
 	var c_val: float = get_effective_cps().to_float()
 	if c_val <= 0.0 or is_nan(c_val) or is_inf(c_val):
@@ -523,7 +474,6 @@ func save_game() -> void:
 		"run_earned": run_earned.to_dict(),
 		"life_earned": life_earned.to_dict(),
 		"max_coins": max_coins.to_dict(),
-		"spores": spores,
 		"run_sec": run_sec,
 		"total_sec": total_sec,
 		"phase_time": phase_time,
@@ -532,8 +482,6 @@ func save_game() -> void:
 		"b": b,
 		"b_up": b_up,
 		"cu": cu,
-		"infection": infection,
-		"infection_steps_done": infection_steps_done,
 		"shards": shards,
 		"free_shards": free_shards,
 		"reinc": reinc,
@@ -566,14 +514,11 @@ func load_game() -> void:
 	run_earned = BigNum.from_dict(parsed.get("run_earned"))
 	life_earned = BigNum.from_dict(parsed.get("life_earned"))
 	max_coins = BigNum.from_dict(parsed.get("max_coins"))
-	spores = maxi(0, int(parsed.get("spores", 3)))
 	run_sec = maxf(0.0, float(parsed.get("run_sec", 0.0)))
 	total_sec = maxf(0.0, float(parsed.get("total_sec", 0.0)))
 	phase_time = maxf(0.0, float(parsed.get("phase_time", 0.0)))
 	clicks = maxi(0, int(parsed.get("clicks", 0)))
 	manual_clicks = maxi(0, int(parsed.get("manual_clicks", 0)))
-	infection = clampi(int(parsed.get("infection", 0)), 0, 100)
-	infection_steps_done = clampi(int(parsed.get("infection_steps_done", int(floor(float(infection) / 20.0)))), 0, 5)
 	shards = maxi(0, int(parsed.get("shards", 0)))
 	free_shards = maxi(0, int(parsed.get("free_shards", 0)))
 	reinc = maxi(0, int(parsed.get("reinc", 0)))
@@ -600,8 +545,125 @@ func load_game() -> void:
 	tree = (saved_tree as Dictionary).duplicate(true) if saved_tree is Dictionary else {}
 	var saved_perks: Variant = parsed.get("perks", {})
 	perks = (saved_perks as Dictionary).duplicate(true) if saved_perks is Dictionary else {}
+	if not tree.is_empty():
+		recompute_perks()
 
 	var saved_muts: Variant = parsed.get("mutations", [])
 	Mutations.load_active(saved_muts if saved_muts is Array else [])
 	var saved_ach: Variant = parsed.get("ach", {})
 	Achievements.load_unlocked(saved_ach if saved_ach is Dictionary else {})
+
+static func tree_tier_of_index(idx: int) -> int:
+	var acc: int = 0
+	for t: int in range(GameData.TIER_COUNTS.size()):
+		acc += int(GameData.TIER_COUNTS[t])
+		if idx < acc:
+			return t
+	return GameData.TIER_COUNTS.size() - 1
+
+static func tree_tier_range(tier_idx: int) -> Vector2i:
+	var start_idx: int = 0
+	for t: int in range(mini(tier_idx, GameData.TIER_COUNTS.size())):
+		start_idx += int(GameData.TIER_COUNTS[t])
+	var cnt: int = int(GameData.TIER_COUNTS[tier_idx]) if tier_idx >= 0 and tier_idx < GameData.TIER_COUNTS.size() else 0
+	return Vector2i(start_idx, start_idx + cnt)
+
+static func tree_node_id(branch_key: String, idx: int) -> String:
+	return "%s_%d" % [branch_key, idx]
+
+func is_tree_node_owned(node_id: String) -> bool:
+	return bool(tree.get(node_id, false))
+
+func get_tree_node_cost(branch_key: String, idx: int, is_bridge: bool = false) -> int:
+	if is_bridge:
+		return int(GameData.TIER_COST[0])
+	var tier_idx: int = clampi(tree_tier_of_index(idx), 0, GameData.TIER_COST.size() - 1)
+	return int(GameData.TIER_COST[tier_idx])
+
+func can_buy_tree_node(branch_key: String, idx: int, is_bridge: bool = false) -> bool:
+	var branch_dict: Dictionary = {}
+	for br: Dictionary in GameData.TREE_BRANCHES:
+		if str(br.get("key", "")) == branch_key:
+			branch_dict = br
+			break
+	if branch_dict.is_empty():
+		return false
+	var bridge_dict: Dictionary = branch_dict.get("bridge", {})
+	var bridge_id: String = str(bridge_dict.get("id", "br_" + branch_key))
+	if is_bridge:
+		return not is_tree_node_owned(bridge_id)
+	var nodes_arr: Array = branch_dict.get("nodes", [])
+	if idx < 0 or idx >= nodes_arr.size():
+		return false
+	var nid: String = tree_node_id(branch_key, idx)
+	if is_tree_node_owned(nid):
+		return false
+	var tier_idx: int = tree_tier_of_index(idx)
+	if tier_idx == 0:
+		return is_tree_node_owned(bridge_id)
+	var prev_rng: Vector2i = tree_tier_range(tier_idx - 1)
+	for p_i: int in range(prev_rng.x, prev_rng.y):
+		if is_tree_node_owned(tree_node_id(branch_key, p_i)):
+			return true
+	return false
+
+func buy_tree_node(branch_key: String, idx: int, is_bridge: bool = false) -> bool:
+	if not can_buy_tree_node(branch_key, idx, is_bridge):
+		Audio.play_sfx("error")
+		return false
+	var cost: int = get_tree_node_cost(branch_key, idx, is_bridge)
+	if Economy.avail_shards(self) < cost:
+		Audio.play_sfx("error")
+		return false
+	var nid: String = ""
+	if is_bridge:
+		for br: Dictionary in GameData.TREE_BRANCHES:
+			if str(br.get("key", "")) == branch_key:
+				nid = str((br.get("bridge", {}) as Dictionary).get("id", "br_" + branch_key))
+				break
+	else:
+		nid = tree_node_id(branch_key, idx)
+	if nid == "":
+		return false
+	spent += cost
+	tree[nid] = true
+	recompute_perks()
+	Audio.play_sfx("buy")
+	Fox.on_activity()
+	upgrades_changed.emit()
+	state_changed.emit()
+	save_game()
+	return true
+
+func has_affordable_tree_node() -> bool:
+	var avail: int = Economy.avail_shards(self)
+	if avail <= 0:
+		return false
+	for br: Dictionary in GameData.TREE_BRANCHES:
+		var key: String = str(br.get("key", ""))
+		if can_buy_tree_node(key, -1, true) and avail >= get_tree_node_cost(key, -1, true):
+			return true
+		var nodes_arr: Array = br.get("nodes", [])
+		for i: int in range(nodes_arr.size()):
+			if can_buy_tree_node(key, i, false) and avail >= get_tree_node_cost(key, i, false):
+				return true
+	return false
+
+func recompute_perks() -> void:
+	perks.clear()
+	for br: Dictionary in GameData.TREE_BRANCHES:
+		var key: String = str(br.get("key", ""))
+		var bridge_dict: Dictionary = br.get("bridge", {})
+		var bridge_id: String = str(bridge_dict.get("id", "br_" + key))
+		if is_tree_node_owned(bridge_id):
+			var be: Dictionary = bridge_dict.get("e", {})
+			for pk: String in be.keys():
+				perks[pk] = float(perks.get(pk, 0.0)) + float(be[pk])
+		var nodes_arr: Array = br.get("nodes", [])
+		for i: int in range(nodes_arr.size()):
+			if is_tree_node_owned(tree_node_id(key, i)):
+				var entry: Array = nodes_arr[i]
+				if entry.size() >= 2 and entry[1] is Dictionary:
+					var eff: Dictionary = entry[1]
+					for pk: String in eff.keys():
+						perks[pk] = float(perks.get(pk, 0.0)) + float(eff[pk])

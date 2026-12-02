@@ -19,11 +19,11 @@ var POLY_FANG_L := PackedVector2Array([Vector2(32, 59), Vector2(34.5, 66), Vecto
 var POLY_FANG_R := PackedVector2Array([Vector2(48, 59), Vector2(45.5, 66), Vector2(43, 61)])
 var POLY_THIRD_EYE := PackedVector2Array([Vector2(40, 21), Vector2(46, 27), Vector2(40, 33), Vector2(34, 27)])
 var POLY_NOSE := PackedVector2Array([Vector2(36, 54), Vector2(44, 54), Vector2(40, 59)])
-var POLY_MYC_L := PackedVector2Array([Vector2(17, 43), Vector2(10, 35), Vector2(12, 26)])
-var POLY_MYC_R := PackedVector2Array([Vector2(63, 43), Vector2(70, 35), Vector2(68, 26)])
 
 var tier: int = 1
 var infection_pct: int = 0
+var combo_ratio: float = 0.0
+var show_combo_ring: bool = false
 var press_anim: float = 0.0
 var is_pressed: bool = false
 var hovered: bool = false
@@ -41,14 +41,22 @@ var _buf_dyn := PackedVector2Array()
 var _drawn_tier: int = -1
 var _drawn_inf: int = -1
 var _drawn_hovered: bool = false
+var _combo_smooth: float = 0.0
+var _hover_smooth: float = 0.0
+var _reduce_noise: bool = false
+var _noise_cb: Callable
 
 func _ready() -> void:
 	_buf3.resize(3)
 	_buf4.resize(4)
 	_buf5.resize(5)
 	_buf6.resize(6)
-	custom_minimum_size = Vector2(216, 216)
+	custom_minimum_size = Vector2(244, 244)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_reduce_noise = FoxSettings.reduce_noise
+	_noise_cb = Callable(self, "_on_reduce_noise_changed")
+	if not FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.connect(_noise_cb)
 	mouse_entered.connect(func() -> void:
 		hovered = true
 		queue_redraw()
@@ -58,6 +66,14 @@ func _ready() -> void:
 		is_pressed = false
 		queue_redraw()
 	)
+
+func _exit_tree() -> void:
+	if _noise_cb.is_valid() and FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.disconnect(_noise_cb)
+
+func _on_reduce_noise_changed(enabled: bool) -> void:
+	_reduce_noise = enabled
+	queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
@@ -69,31 +85,35 @@ func _gui_input(event: InputEvent) -> void:
 
 func trigger_hit_vfx(is_crit: bool) -> void:
 	var c := size * 0.5
+	var max_sw: float = 160.0 if is_crit else 132.0
 	shockwaves.append({
 		"r": 74.0,
-		"max_r": 148.0 if is_crit else 124.0,
-		"alpha": 1.0,
-		"color": Color("#d6ff3a") if is_crit else Color("#ff1e38"),
-		"width": 4.0 if is_crit else 2.5
+		"max_r": max_sw,
+		"alpha": 0.72 if _reduce_noise else 1.0,
+		"color": FoxTheme.AMBER if is_crit else FoxTheme.RED,
+		"width": 3.5 if is_crit else 2.2
 	})
 	if is_crit:
-		crit_glow = 1.0
-	var count: int = 16 if is_crit else 7
+		crit_glow = 0.45 if _reduce_noise else 1.0
+	if _reduce_noise:
+		queue_redraw()
+		return
+	var count: int = 18 if is_crit else 8
 	for _i in range(count):
 		var ang := randf() * TAU
-		var spd := randf_range(90.0, 260.0 if is_crit else 180.0)
+		var spd := randf_range(95.0, 270.0 if is_crit else 185.0)
 		click_sparks.append({
-			"pos": c + Vector2.from_angle(ang) * randf_range(40.0, 68.0),
+			"pos": c + Vector2.from_angle(ang) * randf_range(44.0, 72.0),
 			"vel": Vector2.from_angle(ang) * spd,
-			"life": randf_range(0.25, 0.48),
-			"max_life": 0.48,
-			"size": randf_range(3.0, 6.0 if is_crit else 4.5),
-			"color": Color("#d6ff3a") if is_crit else (Color.WHITE if randf() > 0.6 else Color("#ff1e38"))
+			"life": randf_range(0.24, 0.46),
+			"max_life": 0.46,
+			"size": randf_range(3.0, 6.0 if is_crit else 4.2),
+			"color": FoxTheme.AMBER if is_crit else (FoxTheme.TEXT if randf() > 0.6 else FoxTheme.RED)
 		})
 
 func _process(delta: float) -> void:
 	var dirty: bool = (tier != _drawn_tier or infection_pct != _drawn_inf or hovered != _drawn_hovered)
-	if tier >= 3:
+	if not _reduce_noise and (tier >= 2 or show_combo_ring or hovered):
 		time_acc += delta
 		dirty = true
 
@@ -102,6 +122,20 @@ func _process(delta: float) -> void:
 		press_anim = lerpf(press_anim, target, minf(1.0, delta * 28.0))
 		if absf(press_anim - target) < 0.002:
 			press_anim = target
+		dirty = true
+
+	var h_target: float = 1.0 if hovered else 0.0
+	if not is_equal_approx(_hover_smooth, h_target):
+		_hover_smooth = lerpf(_hover_smooth, h_target, minf(1.0, delta * 14.0))
+		if absf(_hover_smooth - h_target) < 0.002:
+			_hover_smooth = h_target
+		dirty = true
+
+	var c_target: float = clampf(combo_ratio, 0.0, 1.0)
+	if not is_equal_approx(_combo_smooth, c_target):
+		_combo_smooth = lerpf(_combo_smooth, c_target, minf(1.0, delta * 10.0))
+		if absf(_combo_smooth - c_target) < 0.002:
+			_combo_smooth = c_target
 		dirty = true
 
 	if crit_glow > 0.0:
@@ -113,7 +147,7 @@ func _process(delta: float) -> void:
 		while i >= 0:
 			var sw: Dictionary = shockwaves[i]
 			sw["r"] = lerpf(float(sw["r"]), float(sw["max_r"]), minf(1.0, delta * 9.0))
-			sw["alpha"] = float(sw["alpha"]) - delta * 2.1
+			sw["alpha"] = float(sw["alpha"]) - delta * 2.2
 			if float(sw["alpha"]) <= 0.0:
 				shockwaves[i] = shockwaves[shockwaves.size() - 1]
 				shockwaves.pop_back()
@@ -125,7 +159,7 @@ func _process(delta: float) -> void:
 		while i >= 0:
 			var sp: Dictionary = click_sparks[i]
 			sp["pos"] = Vector2(sp["pos"]) + Vector2(sp["vel"]) * delta
-			sp["vel"] = Vector2(sp["vel"]) * 0.92
+			sp["vel"] = Vector2(sp["vel"]) * 0.91
 			sp["life"] = float(sp["life"]) - delta
 			if float(sp["life"]) <= 0.0:
 				click_sparks[i] = click_sparks[click_sparks.size() - 1]
@@ -170,47 +204,65 @@ func _draw() -> void:
 	var bezel_r := 92.0
 	var cap_r := 72.0
 
+	# 0. Насыщенная багровая аура (остаётся яркой и при reduce_noise, без пульсаций)
+	var pulse: float = 0.0 if _reduce_noise else (sin(time_acc * 3.0) * 0.5 + 0.5)
+	var aura_col := FoxTheme.RED_CORE.lerp(FoxTheme.RED_BRIGHT, clampf(_combo_smooth, 0.0, 1.0))
+	if crit_glow > 0.1:
+		aura_col = aura_col.lerp(FoxTheme.AMBER, crit_glow * 0.78)
+	var aura_base_a: float = 0.12 + _hover_smooth * 0.12 + _combo_smooth * 0.20 + pulse * (0.0 if _reduce_noise else 0.08)
+	draw_circle(c, bezel_r + 22.0 + _combo_smooth * 10.0, Color(aura_col.r, aura_col.g, aura_col.b, aura_base_a * 0.45))
+	draw_circle(c, bezel_r + 11.0 + _hover_smooth * 4.0, Color(aura_col.r, aura_col.g, aura_col.b, aura_base_a * 0.85))
+
+	# Индикатор комбо-ритма по внешнему контуру
+	if show_combo_ring:
+		var ring_r: float = bezel_r + 12.0
+		draw_arc(c, ring_r, 0.0, TAU, 64, Color(FoxTheme.LINE.r, FoxTheme.LINE.g, FoxTheme.LINE.b, 0.85), 3.0, true)
+		if _combo_smooth > 0.01:
+			var combo_col: Color = FoxTheme.RED.lerp(FoxTheme.AMBER, clampf((_combo_smooth - 0.5) / 0.5, 0.0, 1.0))
+			draw_arc(c, ring_r, -PI * 0.5, -PI * 0.5 + TAU * _combo_smooth, 64, combo_col, 3.8, true)
+
 	# 1. Ударные волны
 	for sw: Dictionary in shockwaves:
 		var col: Color = sw["color"]
 		col.a = clampf(float(sw["alpha"]), 0.0, 1.0)
 		draw_arc(c, float(sw["r"]), 0.0, TAU, 48, col, float(sw["width"]), true)
 
-	# 2. Основание-безель кнопки (эволюция по тирам 1..4)
-	draw_circle(c + Vector2(0.0, 11.0), bezel_r, Color(0.05, 0.01, 0.01, 0.95))
-	var bezel_bg := Color("#240c09")
-	var bezel_border := Color("#8c3b2b")
+	# 2. Основание-безель кнопки (эволюция по тирам 1..4 в адских тонах)
+	draw_circle(c + Vector2(0.0, 11.0), bezel_r, Color(0.03, 0.005, 0.01, 0.96))
+	var bezel_bg := Color("#1D060B")
+	var bezel_border := FoxTheme.RED_DARK
 	if tier == 2:
-		bezel_bg = Color("#24040a")
-		bezel_border = Color("#ff1e38")
+		bezel_bg = Color("#24060E")
+		bezel_border = FoxTheme.RED_CORE
 	elif tier == 3:
-		bezel_bg = Color("#2e030b")
-		bezel_border = Color("#ff5266")
+		bezel_bg = Color("#2E0711")
+		bezel_border = FoxTheme.RED
 	elif tier >= 4:
-		bezel_bg = Color("#1a0105")
-		bezel_border = Color.WHITE
+		bezel_bg = Color("#180308")
+		bezel_border = FoxTheme.AMBER.lerp(FoxTheme.TEXT, 0.45)
 
 	draw_circle(c, bezel_r, bezel_bg)
-	draw_arc(c, bezel_r, 0.0, TAU, 64, bezel_border, 3.5, true)
+	draw_arc(c, bezel_r, 0.0, TAU, 64, bezel_border.lerp(FoxTheme.TEXT, _hover_smooth * 0.22), 3.5, true)
 
 	if tier >= 3:
 		var segs := 18
 		var step := TAU / float(segs)
+		var rot := 0.0 if _reduce_noise else time_acc * 0.7
 		for s in range(segs):
-			var a0 := time_acc * 0.7 + float(s) * step
-			draw_arc(c, bezel_r - 7.0, a0, a0 + step * 0.55, 6, Color("#ff8a98"), 1.8, true)
+			var a0 := rot + float(s) * step
+			draw_arc(c, bezel_r - 7.0, a0, a0 + step * 0.55, 6, FoxTheme.RED_SOFT, 1.8, true)
 
 	# 3. Подвижная 3D-шляпка
-	var cap_y := lerpf(-6.0, 4.0, press_anim)
+	var cap_y := lerpf(-6.0 - _hover_smooth * 1.5, 4.0, press_anim)
 	var cap_c := c + Vector2(0.0, cap_y)
-	draw_circle(cap_c + Vector2(0.0, 8.0 * (1.0 - press_anim)), cap_r, Color("#4d050f"))
+	draw_circle(cap_c + Vector2(0.0, 8.0 * (1.0 - press_anim)), cap_r, Color("#4A0712"))
 
-	var cap_col := Color("#b81126") if hovered else Color("#9e0d20")
+	var cap_col := Color("#9E1023").lerp(Color("#C9162D"), _hover_smooth)
 	if tier >= 4:
-		cap_col = Color("#c8142c")
-	cap_col = cap_col.lerp(Color.WHITE, crit_glow * 0.65)
+		cap_col = cap_col.lerp(Color("#DE1B35"), 0.5)
+	cap_col = cap_col.lerp(FoxTheme.AMBER, crit_glow * 0.55)
 	draw_circle(cap_c, cap_r, cap_col)
-	draw_arc(cap_c, cap_r, 0.0, TAU, 64, Color.WHITE if (tier >= 4 or crit_glow > 0.2) else Color("#ff5268"), 3.0, true)
+	draw_arc(cap_c, cap_r, 0.0, TAU, 64, FoxTheme.AMBER if crit_glow > 0.2 else (FoxTheme.TEXT if tier >= 4 else FoxTheme.RED_SOFT), 3.0, true)
 
 	# 4. Векторная печать Лиса
 	if tier >= 3:
@@ -242,16 +294,9 @@ func _draw() -> void:
 	if tier >= 4:
 		draw_colored_polygon(_poly_to_cap(POLY_THIRD_EYE, cap_c), Color("#1a0004"))
 		draw_polyline(_poly_to_cap(POLY_THIRD_EYE, cap_c, true), Color.WHITE, 1.5, true)
-		draw_circle(_to_cap(Vector2(40, 27), cap_c), 2.0, Color("#ff1e38"))
+		draw_circle(_to_cap(Vector2(40, 27), cap_c), 2.0, FoxTheme.RED)
 
 	draw_colored_polygon(_poly_to_cap(POLY_NOSE, cap_c), Color.WHITE)
-
-	if infection_pct > 0:
-		var m_col := Color(1.0, 0.8, 0.84, clampf(float(infection_pct) / 100.0, 0.2, 0.95))
-		draw_polyline(_poly_to_cap(POLY_MYC_L, cap_c), m_col, 1.6, true)
-		draw_polyline(_poly_to_cap(POLY_MYC_R, cap_c), m_col, 1.6, true)
-		draw_circle(_to_cap(Vector2(12, 26), cap_c), 2.2, Color.WHITE)
-		draw_circle(_to_cap(Vector2(68, 26), cap_c), 2.2, Color.WHITE)
 
 	# 5. Искры
 	for sp: Dictionary in click_sparks:

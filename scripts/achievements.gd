@@ -54,6 +54,26 @@ func load_unlocked(d: Dictionary) -> void:
 	for k in d.keys():
 		unlocked[int(k)] = true
 
+func unlock_random() -> int:
+	var locked_ids: Array[int] = []
+	for i: int in range(1, TOTAL + 1):
+		if not unlocked.has(i):
+			locked_ids.append(i)
+	if locked_ids.is_empty():
+		return -1
+	var picked: int = locked_ids[randi() % locked_ids.size()]
+	unlock(picked)
+	return picked
+
+func unlock_all() -> void:
+	for i: int in range(1, TOTAL + 1):
+		unlocked[i] = true
+	if defs.has(TOTAL):
+		unlocked_new.emit(TOTAL, path_of(TOTAL), str(defs[TOTAL]["lore"]))
+
+func reset_all() -> void:
+	unlocked.clear()
+
 func listing() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for i in range(1, TOTAL + 1):

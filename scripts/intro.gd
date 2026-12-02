@@ -238,26 +238,9 @@ func _build_panel() -> void:
 
 func _build_skip() -> void:
 	_skip_btn = Button.new()
-	_skip_btn.text = "[ ПРОПУСТИТЬ ]"
-	_skip_btn.focus_mode = Control.FOCUS_NONE
-	_skip_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var n := StyleBoxFlat.new()
-	n.bg_color = Color(0.03, 0.005, 0.01, 0.7)
-	n.set_border_width_all(1)
-	n.border_color = RED_DARK
-	n.content_margin_left = 12.0
-	n.content_margin_right = 12.0
-	n.content_margin_top = 5.0
-	n.content_margin_bottom = 5.0
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = Color("#2a050c")
-	h.border_color = RED_BRIGHT
-	_skip_btn.add_theme_stylebox_override("normal", n)
-	_skip_btn.add_theme_stylebox_override("hover", h)
-	_skip_btn.add_theme_stylebox_override("pressed", h)
-	_skip_btn.add_theme_stylebox_override("focus", n)
-	_skip_btn.add_theme_color_override("font_color", DIM)
-	_skip_btn.add_theme_color_override("font_hover_color", TXT)
+	_skip_btn.text = "ПРОПУСТИТЬ"
+	RitualIcon.attach_to_button(_skip_btn, "pause", FoxTheme.RED, 14.0, 8.0)
+	FoxTheme.style_button(_skip_btn, FoxTheme.RED, false, 12, 5)
 	_skip_btn.add_theme_font_size_override("font_size", 12)
 	_skip_btn.pressed.connect(func() -> void: _leave(true))
 	add_child(_skip_btn)

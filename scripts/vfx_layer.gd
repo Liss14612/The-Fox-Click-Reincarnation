@@ -10,6 +10,8 @@ var bg_bits: Array[Dictionary] = []
 var glitch_style: StyleBoxFlat
 var time_acc: float = 0.0
 var _reduce_noise: bool = false
+var _noise_cb: Callable
+var _vignette_tex: GradientTexture2D
 
 func _ready() -> void:
 	layer = 5
@@ -19,82 +21,107 @@ func _ready() -> void:
 	canvas.draw.connect(_on_canvas_draw)
 	add_child(canvas)
 
-	glitch_style = StyleBoxFlat.new()
-	glitch_style.bg_color = Color("#2a0004")
-	glitch_style.border_color = Color("#ff1e38")
-	glitch_style.set_border_width_all(3)
+	glitch_style = FoxTheme.button_style(FoxTheme.SURFACE_ELEVATED, FoxTheme.RED, 2, 12, 8, 8, 6)
+	_vignette_tex = _build_vignette_texture()
 
-	for _i in range(48):
+	for _i in range(42):
 		bg_bits.append({
 			"nx": randf(),
 			"ny": randf(),
-			"vy": randf_range(0.025, 0.075),
-			"size": randf_range(2.0, 4.0)
+			"vy": randf_range(0.02, 0.065),
+			"size": randf_range(2.0, 3.6)
 		})
 
 	_on_reduce_noise_changed(FoxSettings.reduce_noise)
-	if not FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
-		FoxSettings.reduce_noise_changed.connect(_on_reduce_noise_changed)
+	_noise_cb = Callable(self, "_on_reduce_noise_changed")
+	if not FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.connect(_noise_cb)
 
 func _exit_tree() -> void:
-	if FoxSettings.reduce_noise_changed.is_connected(_on_reduce_noise_changed):
-		FoxSettings.reduce_noise_changed.disconnect(_on_reduce_noise_changed)
+	if _noise_cb.is_valid() and FoxSettings.reduce_noise_changed.is_connected(_noise_cb):
+		FoxSettings.reduce_noise_changed.disconnect(_noise_cb)
+
+func _build_vignette_texture() -> GradientTexture2D:
+	var g := Gradient.new()
+	var edge := Color("#040102")
+	g.offsets = PackedFloat32Array([0.0, 0.56, 1.0])
+	g.colors = PackedColorArray([
+		Color(0.02, 0.0, 0.01, 0.0),
+		Color(edge.r, edge.g, edge.b, 0.14),
+		Color(edge.r, edge.g, edge.b, 0.52)
+	])
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 1.0)
+	tex.width = 256
+	tex.height = 256
+	return tex
 
 func _on_reduce_noise_changed(enabled: bool) -> void:
 	_reduce_noise = enabled
 	if enabled:
+		particles.clear()
 		for g: Dictionary in active_glitches:
 			var btn: Button = g["btn"]
 			if is_instance_valid(btn):
 				btn.position = Vector2(g["base_pos"])
 				btn.modulate.a = 1.0
+	if is_instance_valid(canvas):
+		canvas.queue_redraw()
 
-func spawn_floating_text(pos: Vector2, txt: String, color: Color = Color("#ff1e38"), scale_mult: float = 1.0) -> void:
+func spawn_floating_text(pos: Vector2, txt: String, color: Color = FoxTheme.RED, scale_mult: float = 1.0) -> void:
+	var spread_x: float = 0.0 if _reduce_noise else randf_range(-18.0, 18.0)
+	var vx: float = 0.0 if _reduce_noise else randf_range(-14.0, 14.0)
 	floating_texts.append({
-		"pos": pos + Vector2(randf_range(-16.0, 16.0), -10.0),
-		"vel": Vector2(randf_range(-12.0, 12.0), -72.0),
+		"pos": pos + Vector2(spread_x, -12.0),
+		"vel": Vector2(vx, -78.0),
 		"text": txt,
 		"color": color,
-		"life": 0.9,
-		"max_life": 0.9,
+		"life": 0.92,
+		"max_life": 0.92,
 		"scale": scale_mult
 	})
 
 func spawn_purchase_burst(pos: Vector2, label_txt: String, is_major: bool = false) -> void:
-	var col := Color("#d6ff3a") if is_major else Color("#39ff88")
+	var col := FoxTheme.AMBER if is_major else FoxTheme.RED
 	ring_bursts.append({
 		"pos": pos,
 		"size": Vector2(24.0, 16.0),
 		"target": Vector2(180.0, 56.0) if is_major else Vector2(120.0, 42.0),
-		"alpha": 0.95,
+		"alpha": 0.65 if _reduce_noise else 0.92,
 		"color": col
 	})
-	for _i in range(18 if is_major else 10):
-		var ang := randf() * TAU
-		var spd := randf_range(70.0, 220.0)
-		particles.append({
-			"pos": pos,
-			"vel": Vector2.from_angle(ang) * spd,
-			"life": randf_range(0.35, 0.65),
-			"max_life": 0.65,
-			"size": randf_range(3.0, 6.0),
-			"color": col if randf() > 0.35 else Color.WHITE
-		})
+	if not _reduce_noise:
+		for _i in range(14 if is_major else 8):
+			var ang := randf() * TAU
+			var spd := randf_range(70.0, 200.0)
+			particles.append({
+				"pos": pos,
+				"vel": Vector2.from_angle(ang) * spd,
+				"life": randf_range(0.30, 0.56),
+				"max_life": 0.56,
+				"size": randf_range(2.8, 5.0),
+				"color": col if randf() > 0.35 else FoxTheme.TEXT
+			})
 	spawn_floating_text(pos + Vector2(0.0, -14.0), label_txt, col, 1.05 if is_major else 0.95)
 
 func spawn_glitch_artifact(life_sec: float = 8.0) -> void:
 	var vp := canvas.get_viewport_rect().size
 	var btn := Button.new()
-	btn.text = "ERROR\n146"
-	btn.custom_minimum_size = Vector2(74, 74)
+	btn.text = "⸸ ERR\n146"
+	btn.custom_minimum_size = Vector2(76, 76)
 	btn.position = Vector2(
-		randf_range(90.0, maxf(160.0, vp.x - 160.0)),
-		randf_range(100.0, maxf(180.0, vp.y - 140.0))
+		randf_range(90.0, maxf(160.0, vp.x - 180.0)),
+		randf_range(110.0, maxf(190.0, vp.y - 140.0))
 	)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	btn.add_theme_stylebox_override("normal", glitch_style)
 	btn.add_theme_stylebox_override("hover", glitch_style)
-	btn.add_theme_color_override("font_color", Color("#ff1e38"))
-	btn.add_theme_font_size_override("font_size", 15)
+	btn.add_theme_color_override("font_color", FoxTheme.RED)
+	btn.add_theme_font_size_override("font_size", 14)
 	add_child(btn)
 
 	var entry := { "btn": btn, "life": life_sec, "base_pos": btn.position }
@@ -120,8 +147,9 @@ func clear_glitches() -> void:
 func _process(delta: float) -> void:
 	time_acc += delta
 
-	for b: Dictionary in bg_bits:
-		b["ny"] = fmod(float(b["ny"]) + float(b["vy"]) * delta, 1.0)
+	if not _reduce_noise:
+		for b: Dictionary in bg_bits:
+			b["ny"] = fmod(float(b["ny"]) + float(b["vy"]) * delta, 1.0)
 
 	var i := particles.size() - 1
 	while i >= 0:
@@ -147,7 +175,9 @@ func _process(delta: float) -> void:
 	i = floating_texts.size() - 1
 	while i >= 0:
 		var ft: Dictionary = floating_texts[i]
-		ft["pos"] = Vector2(ft["pos"]) + Vector2(ft["vel"]) * delta
+		var vel: Vector2 = Vector2(ft["vel"])
+		ft["pos"] = Vector2(ft["pos"]) + vel * delta
+		ft["vel"] = vel * 0.95
 		ft["life"] = float(ft["life"]) - delta
 		if float(ft["life"]) <= 0.0:
 			floating_texts[i] = floating_texts[floating_texts.size() - 1]
@@ -173,42 +203,48 @@ func _process(delta: float) -> void:
 			GameState.miss_glitch()
 		i -= 1
 
-	canvas.queue_redraw()
+	if not _reduce_noise or not particles.is_empty() or not ring_bursts.is_empty() or not floating_texts.is_empty():
+		canvas.queue_redraw()
 
 func _on_canvas_draw() -> void:
 	var vp := canvas.get_viewport_rect().size
 	var ph: int = Economy.phase_of(GameState)
 	var tier: int = Economy.tier_of(ph)
 
-	# 1. Динамический фон по тирам 1..4
-	if tier == 1:
-		for b: Dictionary in bg_bits:
-			var sz := float(b["size"])
-			canvas.draw_rect(Rect2(float(b["nx"]) * vp.x, float(b["ny"]) * vp.y, sz, sz), Color(0.85, 0.25, 0.2, 0.22), true)
-	elif tier == 2:
-		for k in range(12):
-			var p1 := Vector2(vp.x * (0.1 + float(k % 4) * 0.26) + sin(time_acc + k) * 28.0, vp.y * (0.18 + (float(k) / 4.0) * 0.32))
-			canvas.draw_rect(Rect2(p1 - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), Color(1.0, 0.12, 0.22, 0.3), true)
-			if k < 11:
-				var p2 := Vector2(vp.x * (0.1 + float((k + 1) % 4) * 0.26), vp.y * (0.18 + (float(k + 1) / 4.0) * 0.32))
-				canvas.draw_line(p1, p2, Color(1.0, 0.12, 0.22, 0.12), 1.2)
-	elif tier == 3:
-		var center := vp * 0.5
-		var r := minf(vp.x, vp.y) * 0.42
-		canvas.draw_arc(center, r, 0.0, TAU, 64, Color(1.0, 0.12, 0.22, 0.14), 2.0, true)
-		var tri := PackedVector2Array()
-		tri.resize(4)
-		for k in range(3):
-			var a := time_acc * 0.15 + PI * 0.5 + float(k) * (TAU / 3.0)
-			tri[k] = center + Vector2.from_angle(a) * r
-		tri[3] = tri[0]
-		canvas.draw_polyline(tri, Color(1.0, 0.12, 0.22, 0.14), 1.8, true)
-	else:
-		var center := vp * 0.5
-		for r_idx in range(4):
-			var rad := fmod(time_acc * 45.0 + float(r_idx) * 110.0, 440.0) + 40.0
-			var a := clampf(0.24 * (1.0 - rad / 480.0), 0.0, 0.24)
-			canvas.draw_arc(center, rad, 0.0, TAU, 64, Color(1.0, 0.12, 0.22, a), 2.0, true)
+	# 0. Мягкая тёмно-кровавая виньетка по краям экрана (остаётся насыщенной и при reduce_noise)
+	if _vignette_tex != null:
+		canvas.draw_texture_rect(_vignette_tex, Rect2(Vector2.ZERO, vp), false)
+
+	# 1. Динамический оккультный фон по тирам 1..4 (отключено движение/мерцание при reduce_noise)
+	if not _reduce_noise:
+		if tier == 1:
+			for b: Dictionary in bg_bits:
+				var sz := float(b["size"])
+				canvas.draw_rect(Rect2(float(b["nx"]) * vp.x, float(b["ny"]) * vp.y, sz, sz), Color(0.95, 0.14, 0.22, 0.20), true)
+		elif tier == 2:
+			for k in range(12):
+				var p1 := Vector2(vp.x * (0.1 + float(k % 4) * 0.26) + sin(time_acc + k) * 24.0, vp.y * (0.18 + (float(k) / 4.0) * 0.32))
+				canvas.draw_rect(Rect2(p1 - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), Color(1.0, 0.14, 0.22, 0.26), true)
+				if k < 11:
+					var p2 := Vector2(vp.x * (0.1 + float((k + 1) % 4) * 0.26), vp.y * (0.18 + (float(k + 1) / 4.0) * 0.32))
+					canvas.draw_line(p1, p2, Color(1.0, 0.14, 0.22, 0.11), 1.2)
+		elif tier == 3:
+			var center := vp * 0.5
+			var r := minf(vp.x, vp.y) * 0.42
+			canvas.draw_arc(center, r, 0.0, TAU, 64, Color(1.0, 0.14, 0.22, 0.14), 2.0, true)
+			var tri := PackedVector2Array()
+			tri.resize(4)
+			for k in range(3):
+				var a := time_acc * 0.15 + PI * 0.5 + float(k) * (TAU / 3.0)
+				tri[k] = center + Vector2.from_angle(a) * r
+			tri[3] = tri[0]
+			canvas.draw_polyline(tri, Color(1.0, 0.14, 0.22, 0.14), 1.8, true)
+		else:
+			var center := vp * 0.5
+			for r_idx in range(4):
+				var rad := fmod(time_acc * 40.0 + float(r_idx) * 110.0, 440.0) + 40.0
+				var a := clampf(0.22 * (1.0 - rad / 480.0), 0.0, 0.22)
+				canvas.draw_arc(center, rad, 0.0, TAU, 64, Color(1.0, 0.14, 0.22, a), 2.0, true)
 
 	# 2. Импульсы покупок
 	for rb: Dictionary in ring_bursts:
@@ -225,11 +261,13 @@ func _on_canvas_draw() -> void:
 		canvas.draw_rect(Rect2(Vector2(p["pos"]) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), col, true)
 
 	# 4. Всплывающий текст
-	var font := ThemeDB.fallback_font
+	var font: Font = FoxTheme.get_mono_font()
 	for ft: Dictionary in floating_texts:
+		var t_ratio: float = clampf(float(ft["life"]) / float(ft["max_life"]), 0.0, 1.0)
 		var col: Color = ft["color"]
-		col.a = clampf(float(ft["life"]) / float(ft["max_life"]), 0.0, 1.0)
-		var fsize := int(17.0 * float(ft["scale"]))
+		col.a = smoothstep(0.0, 0.35, t_ratio)
+		var pop: float = 1.0 + (0.14 * sin((1.0 - t_ratio) * PI) if not _reduce_noise else 0.0)
+		var fsize := int(17.0 * float(ft["scale"]) * pop)
 		var pos: Vector2 = ft["pos"]
-		canvas.draw_string(font, pos + Vector2(1.5, 1.5), str(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, Color(0.0, 0.0, 0.0, col.a))
+		canvas.draw_string(font, pos + Vector2(1.5, 1.5), str(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, Color(0.0, 0.0, 0.0, col.a * 0.92))
 		canvas.draw_string(font, pos, str(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, col)

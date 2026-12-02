@@ -66,7 +66,6 @@ const BUFF_MULT: float = 7.0
 const BUFF_SEC: float = 15.0
 const GLITCH_LIFE: float = 8.0
 const GLITCH_LOSS: float = 0.05
-const PURIFY_FRAC: float = 0.5
 const OFFLINE_RATE: float = 0.5
 const OFFLINE_CAP_H: float = 8.0
 const SYNC_MULT: float = 1.25
